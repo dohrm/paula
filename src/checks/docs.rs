@@ -65,10 +65,10 @@ pub fn run(root: &Path, command: &Command) -> Report {
 fn check(root: &Path, strict: bool) -> Result<Report, DocsError> {
     let docs = config::load(root)?.map(|c| c.docs).unwrap_or_default();
     let builtin = &config::builtin()?.docs;
-    let repo = Repo { root };
+    let root_dir = RootDir { root };
     // A repository with no docs is not a failing one: the gate can be wired before the
     // first document exists.
-    if !repo.is_dir(&docs.dir) {
+    if !root_dir.is_dir(&docs.dir) {
         let mut report = Report::default();
         report.say(&format!(
             "docs check: no {}/ directory — nothing to check.",
@@ -79,19 +79,19 @@ fn check(root: &Path, strict: bool) -> Result<Report, DocsError> {
     let dir = normalize(&docs.dir);
     let mut found = Findings::default();
     for doc in living(&docs, builtin) {
-        check_living(&repo, &dir, &doc, &mut found)?;
+        check_living(&root_dir, &dir, &doc, &mut found)?;
     }
-    experience::check(&repo, &dir, &builtin.experience, &mut found.problems)?;
-    check_continued(&repo, &dir, &mut found.warnings)?;
+    experience::check(&root_dir, &dir, &builtin.experience, &mut found.problems)?;
+    check_continued(&root_dir, &dir, &mut found.warnings)?;
     Ok(render(&docs, &found, strict))
 }
 
 /// File access relative to the repository root; displayed paths stay relative.
-struct Repo<'a> {
+struct RootDir<'a> {
     root: &'a Path,
 }
 
-impl Repo<'_> {
+impl RootDir<'_> {
     fn abs(&self, path: &Path) -> PathBuf {
         self.root.join(path)
     }
@@ -280,31 +280,31 @@ fn overrides(docs: &Docs) -> Vec<String> {
 // ------------------------------------------------------------------- checks
 
 fn check_living(
-    repo: &Repo<'_>,
+    root_dir: &RootDir<'_>,
     dir: &Path,
     doc: &Living,
     found: &mut Findings,
 ) -> Result<(), DocsError> {
     let index = dir.join(doc.index);
     let units = dir.join(doc.units);
-    if repo.is_dir(&units) {
-        check_units(repo, &index, &units, doc, found)
-    } else if repo.exists(&index) {
-        check_single(repo, dir, &index, doc, found)
+    if root_dir.is_dir(&units) {
+        check_units(root_dir, &index, &units, doc, found)
+    } else if root_dir.exists(&index) {
+        check_single(root_dir, dir, &index, doc, found)
     } else {
         Ok(())
     }
 }
 
 fn check_units(
-    repo: &Repo<'_>,
+    root_dir: &RootDir<'_>,
     index: &Path,
     units_dir: &Path,
     doc: &Living,
     found: &mut Findings,
 ) -> Result<(), DocsError> {
-    let units = md_files(repo, units_dir)?;
-    if !repo.exists(index) {
+    let units = md_files(root_dir, units_dir)?;
+    if !root_dir.exists(index) {
         found.problems.push(format!(
             "{}/: {} unit(s) with no {} to index them.",
             units_dir.display(),
@@ -313,7 +313,7 @@ fn check_units(
         ));
         return Ok(());
     }
-    let text = repo.read(index)?;
+    let text = root_dir.read(index)?;
     let count = words(&text);
     if doc.budgets.index_ceiling.exceeded_by(count) {
         let ceiling = doc.budgets.index_ceiling;
@@ -322,7 +322,7 @@ fn check_units(
             .push(Warning::words(Kind::Index, index, count, ceiling));
     }
     let linked = linked_paths(index, &text);
-    dangling_links(repo, index, units_dir, &linked, &mut found.problems);
+    dangling_links(root_dir, index, units_dir, &linked, &mut found.problems);
     let linked: HashSet<PathBuf> = linked.into_iter().collect();
     for unit in units {
         if !linked.contains(&unit) {
@@ -332,7 +332,7 @@ fn check_units(
                 index.display()
             ));
         }
-        let count = words(&repo.read(&unit)?);
+        let count = words(&root_dir.read(&unit)?);
         if doc.budgets.unit_ceiling.exceeded_by(count) {
             let ceiling = doc.budgets.unit_ceiling;
             found
@@ -345,14 +345,14 @@ fn check_units(
 
 /// Index links into the units directory that lead nowhere.
 fn dangling_links(
-    repo: &Repo<'_>,
+    root_dir: &RootDir<'_>,
     index: &Path,
     units_dir: &Path,
     linked: &[PathBuf],
     problems: &mut Vec<String>,
 ) {
     for target in linked {
-        if target.starts_with(units_dir) && !repo.exists(target) {
+        if target.starts_with(units_dir) && !root_dir.exists(target) {
             problems.push(format!(
                 "{}: links to {}, which does not exist.",
                 index.display(),
@@ -364,13 +364,13 @@ fn dangling_links(
 
 /// A single-file document: is it time to split?
 fn check_single(
-    repo: &Repo<'_>,
+    root_dir: &RootDir<'_>,
     dir: &Path,
     index: &Path,
     doc: &Living,
     found: &mut Findings,
 ) -> Result<(), DocsError> {
-    let text = repo.read(index)?;
+    let text = root_dir.read(index)?;
     let lines = text.matches('\n').count() + 1;
     let units = if doc.counts_phases {
         markdown::phase_headings(&text)
@@ -406,18 +406,18 @@ fn check_single(
 
 /// The documented symptom of growth-by-inflation, anywhere under the docs directory.
 fn check_continued(
-    repo: &Repo<'_>,
+    root_dir: &RootDir<'_>,
     dir: &Path,
     warnings: &mut Vec<Warning>,
 ) -> Result<(), DocsError> {
-    for (name, _) in repo.entries(dir)? {
+    for (name, _) in root_dir.entries(dir)? {
         let path = dir.join(&name);
-        if repo.is_dir(&path) {
+        if root_dir.is_dir(&path) {
             if name != "adr" {
-                check_continued(repo, &path, warnings)?;
+                check_continued(root_dir, &path, warnings)?;
             }
         } else if name.ends_with(".md") {
-            for heading in markdown::continued_headings(&repo.read(&path)?) {
+            for heading in markdown::continued_headings(&root_dir.read(&path)?) {
                 warnings.push(Warning {
                     kind: Kind::Continued,
                     file: path.clone(),
@@ -430,8 +430,8 @@ fn check_continued(
 }
 
 /// The unit files of a directory: `*.md` except a README, in name order.
-fn md_files(repo: &Repo<'_>, dir: &Path) -> Result<Vec<PathBuf>, DocsError> {
-    Ok(repo
+fn md_files(root_dir: &RootDir<'_>, dir: &Path) -> Result<Vec<PathBuf>, DocsError> {
+    Ok(root_dir
         .entries(dir)?
         .into_iter()
         .filter(|(name, _)| markdown::is_content_file(name))

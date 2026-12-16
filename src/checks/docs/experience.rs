@@ -11,32 +11,32 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::{DocsError, Repo};
+use super::{DocsError, RootDir};
 use crate::config::ExperienceDefaults;
 use crate::support::markdown;
 use crate::support::paths::{normalize, parent};
 
 pub(super) fn check(
-    repo: &Repo<'_>,
+    root_dir: &RootDir<'_>,
     docs_dir: &Path,
     required: &ExperienceDefaults,
     problems: &mut Vec<String>,
 ) -> Result<(), DocsError> {
     let dir = docs_dir.join("experience");
     let index = docs_dir.join("EXPERIENCE.md");
-    let indexed = indexed_contracts(repo, &dir, &index, problems)?;
-    if !repo.exists(&dir) {
+    let indexed = indexed_contracts(root_dir, &dir, &index, problems)?;
+    if !root_dir.exists(&dir) {
         return Ok(());
     }
-    if !repo.is_dir(&dir) {
+    if !root_dir.is_dir(&dir) {
         problems.push(format!(
             "{}: expected a directory of experience contracts.",
             dir.display()
         ));
         return Ok(());
     }
-    let files = contract_files(repo, &dir)?;
-    if !repo.is_file(&index) {
+    let files = contract_files(root_dir, &dir)?;
+    if !root_dir.is_file(&index) {
         problems.push(format!(
             "{}: contracts require {}.",
             dir.display(),
@@ -45,7 +45,7 @@ pub(super) fn check(
     }
     let mut ids = HashMap::new();
     for file in &files {
-        if !repo.is_file(file) {
+        if !root_dir.is_file(file) {
             problems.push(format!("{}: expected a contract file.", file.display()));
             continue;
         }
@@ -56,25 +56,25 @@ pub(super) fn check(
                 index.display()
             ));
         }
-        let text = markdown::without_code(&repo.read(file)?);
+        let text = markdown::without_code(&root_dir.read(file)?);
         let specified = check_metadata(file, &text, required, &mut ids, problems);
-        check_body(repo, file, &text, specified, required, problems);
+        check_body(root_dir, file, &text, specified, required, problems);
     }
     Ok(())
 }
 
 /// The contracts `EXPERIENCE.md` links to, resolved; a dangling one is a problem.
 fn indexed_contracts(
-    repo: &Repo<'_>,
+    root_dir: &RootDir<'_>,
     dir: &Path,
     index: &Path,
     problems: &mut Vec<String>,
 ) -> Result<HashSet<PathBuf>, DocsError> {
     let mut indexed = HashSet::new();
-    if !repo.is_file(index) {
+    if !root_dir.is_file(index) {
         return Ok(indexed);
     }
-    let text = markdown::without_code(&repo.read(index)?);
+    let text = markdown::without_code(&root_dir.read(index)?);
     for href in markdown::links(&text) {
         if markdown::has_scheme(&href) {
             continue;
@@ -86,7 +86,7 @@ fn indexed_contracts(
         let resolved = normalize(&parent(index).join(local));
         if resolved != dir
             && resolved.starts_with(dir)
-            && let Some(found) = target(repo, index, &href, problems)
+            && let Some(found) = target(root_dir, index, &href, problems)
         {
             indexed.insert(found);
         }
@@ -95,12 +95,12 @@ fn indexed_contracts(
 }
 
 /// Contract files under `dir`, recursively, in name order; a README is not one.
-fn contract_files(repo: &Repo<'_>, dir: &Path) -> Result<Vec<PathBuf>, DocsError> {
+fn contract_files(root_dir: &RootDir<'_>, dir: &Path) -> Result<Vec<PathBuf>, DocsError> {
     let mut out = Vec::new();
-    for (name, is_dir) in repo.entries(dir)? {
+    for (name, is_dir) in root_dir.entries(dir)? {
         let path = dir.join(&name);
         if is_dir {
-            out.extend(contract_files(repo, &path)?);
+            out.extend(contract_files(root_dir, &path)?);
         } else if markdown::is_content_file(&name) {
             out.push(path);
         }
@@ -164,7 +164,7 @@ fn check_metadata(
 /// Behavior sections filled, visual references present when specified, every
 /// reference resolving relative to the contract.
 fn check_body(
-    repo: &Repo<'_>,
+    root_dir: &RootDir<'_>,
     file: &Path,
     text: &str,
     specified: bool,
@@ -186,13 +186,18 @@ fn check_body(
         ));
     }
     for href in markdown::links(text) {
-        target(repo, file, &href, problems);
+        target(root_dir, file, &href, problems);
     }
 }
 
 /// Where a reference leads: `None` for a well-formed web URL (not fetched) or a problem.
 /// An in-document anchor resolves to the file itself; its content is not checked.
-fn target(repo: &Repo<'_>, file: &Path, href: &str, problems: &mut Vec<String>) -> Option<PathBuf> {
+fn target(
+    root_dir: &RootDir<'_>,
+    file: &Path,
+    href: &str,
+    problems: &mut Vec<String>,
+) -> Option<PathBuf> {
     if markdown::is_http(href) {
         if markdown::is_valid_http_url(href) {
             return None;
@@ -204,7 +209,7 @@ fn target(repo: &Repo<'_>, file: &Path, href: &str, problems: &mut Vec<String>) 
             return Some(file.to_path_buf());
         }
         let resolved = normalize(&parent(file).join(local));
-        if repo.is_file(&resolved) {
+        if root_dir.is_file(&resolved) {
             return Some(resolved);
         }
     }

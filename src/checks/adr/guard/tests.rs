@@ -35,16 +35,6 @@ fn status_lines_are_compared_and_prose_is_not() {
 }
 
 #[test]
-fn only_second_level_headings_outside_the_canonical_five_are_odd() {
-    let text = "# ADR-0001: x\n## Context\n## Decision drivers\n### Detail\n## Notes \n\
-                ## Consequences\n## Alternatives considered\n## Implemented\n## Amendment\n";
-    let keywords = &config::builtin().unwrap().adr.section_keywords;
-    assert_eq!(odd_sections(text, keywords), ["Notes", "Amendment"]);
-}
-
-#[test]
 fn every_pattern_compiles() {
-    for re in [&STATUS_LINE, &HEADING] {
-        assert!(!re.as_str().is_empty());
-    }
+    assert!(!STATUS_LINE.as_str().is_empty());
 }
