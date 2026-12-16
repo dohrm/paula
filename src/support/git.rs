@@ -3,6 +3,7 @@
 //! everything else that fails is a [`GitError`], so a check that cannot read
 //! history never reads as clean. Each error names the git command it stands for.
 
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,13 @@ pub enum GitError {
     Show {
         what: &'static str,
         path: String,
+        why: String,
+    },
+    #[error("{what} failed (git show): cannot read {path}, the version {commit} deleted: {why}")]
+    Deleted {
+        what: &'static str,
+        path: String,
+        commit: String,
         why: String,
     },
     #[error("{what} failed (git log): {why}")]
@@ -76,6 +84,8 @@ pub struct Repo {
     top: PathBuf,
 }
 
+const OBJECT_CACHE_BYTES: usize = 4 * 1024 * 1024;
+
 /// Discovers the repository holding `cwd`, honouring `GIT_DIR` and
 /// `GIT_CEILING_DIRECTORIES` as git does. Only "found nothing" is
 /// [`Discovered::NotARepository`]: a broken `.git` or an untrusted repository is an error.
@@ -103,7 +113,9 @@ pub fn open(cwd: &Path, what: &'static str) -> Result<Discovered, GitError> {
         }
         Err(e) => return Err(failed(e.to_string())),
     };
-    let repo: gix::Repository = repo.into();
+    let mut repo: gix::Repository = repo.into();
+    // The history walk reads the same trees again and again.
+    repo.object_cache_size_if_unset(OBJECT_CACHE_BYTES);
     let workdir = repo
         .workdir()
         .ok_or_else(|| failed("a bare repository has no work tree".to_owned()))?;
@@ -232,13 +244,19 @@ impl Repo {
         Ok(Some(entry.object().map_err(failed)?.detach().data))
     }
 
-    /// A blob's bytes, as `git show` prints them.
-    pub fn blob(&self, id: gix::ObjectId, what: &'static str) -> Result<Vec<u8>, GitError> {
+    /// The version of a file a commit deleted, as `git show <commit>^:<file>` prints it.
+    pub fn deleted_text(
+        &self,
+        deleted: &Deletion,
+        what: &'static str,
+    ) -> Result<Vec<u8>, GitError> {
         self.repo
-            .find_object(id)
+            .find_object(deleted.blob)
             .map(|o| o.detach().data)
-            .map_err(|e| GitError::Log {
+            .map_err(|e| GitError::Deleted {
                 what,
+                path: deleted.file.clone(),
+                commit: deleted.commit.clone(),
                 why: e.to_string(),
             })
     }
@@ -247,7 +265,8 @@ impl Repo {
     /// first, from `head`. Like `git log --no-renames --diff-filter=D`: a rename reads
     /// as a deletion, a merge shows none of its own. Every ancestor is walked, where
     /// `git log -- <dir>` would simplify history; a deletion on a branch a merge undid
-    /// stays listed, and its file is back on disk, which callers check.
+    /// stays listed, and its file is back on disk, which callers check. As git prunes,
+    /// a commit whose `dir` tree is its parent's is not read further.
     pub fn deletions(
         &self,
         head: gix::ObjectId,
@@ -264,6 +283,8 @@ impl Repo {
             .sorting(Sorting::ByCommitTime(CommitTimeOrder::NewestFirst))
             .all()
             .map_err(failed)?;
+        // A commit is looked up once as a child and once as a parent.
+        let mut dir_trees = HashMap::new();
         let mut out = Vec::new();
         for info in walk {
             let info = info.map_err(failed)?;
@@ -271,8 +292,17 @@ impl Repo {
             let [parent] = parents.as_slice() else {
                 continue;
             };
-            let after = self.files_in(info.id, dir).map_err(failed)?;
-            for (name, blob) in self.files_in(*parent, dir).map_err(failed)? {
+            let after = self
+                .dir_tree(info.id, dir, &mut dir_trees)
+                .map_err(failed)?;
+            let before = self
+                .dir_tree(*parent, dir, &mut dir_trees)
+                .map_err(failed)?;
+            if before == after {
+                continue;
+            }
+            let after = self.files_of(after).map_err(failed)?;
+            for (name, blob) in self.files_of(before).map_err(failed)? {
                 if !after.iter().any(|(n, _)| *n == name) {
                     let commit = info.object().map_err(failed)?;
                     out.push(deletion(&commit, dir, &name, blob).map_err(failed)?);
@@ -282,21 +312,35 @@ impl Repo {
         Ok(out)
     }
 
-    /// The blobs directly in `dir` at `commit`, by name, in tree order.
-    fn files_in(
+    /// The id of the tree at `dir` in `commit`; `None` when there is no such directory.
+    fn dir_tree(
         &self,
         commit: gix::ObjectId,
         dir: &str,
-    ) -> Result<Vec<(String, gix::ObjectId)>, gix::Error> {
+        known: &mut HashMap<gix::ObjectId, Option<gix::ObjectId>>,
+    ) -> Result<Option<gix::ObjectId>, gix::Error> {
+        if let Some(id) = known.get(&commit) {
+            return Ok(*id);
+        }
         let tree = self.repo.find_commit(commit)?.tree()?;
-        let Some(entry) = tree.lookup_entry_by_path(dir)? else {
+        let id = tree
+            .lookup_entry_by_path(dir)?
+            .filter(|entry| entry.mode().is_tree())
+            .map(|entry| entry.object_id());
+        known.insert(commit, id);
+        Ok(id)
+    }
+
+    /// The blobs directly in a tree, by name, in tree order.
+    fn files_of(
+        &self,
+        tree: Option<gix::ObjectId>,
+    ) -> Result<Vec<(String, gix::ObjectId)>, gix::Error> {
+        let Some(tree) = tree else {
             return Ok(Vec::new());
         };
-        if !entry.mode().is_tree() {
-            return Ok(Vec::new());
-        }
-        let subtree = entry.object()?.into_tree();
-        let decoded = subtree.decode()?;
+        let tree = self.repo.find_tree(tree)?;
+        let decoded = tree.decode()?;
         Ok(decoded
             .entries
             .iter()
@@ -315,11 +359,17 @@ fn deletion(
     Ok(Deletion {
         file: format!("{dir}/{name}"),
         commit: commit.id().shorten_or_id().to_string(),
-        date: commit
-            .author()?
-            .time()?
-            .format_or_unix(gix::date::time::format::SHORT),
+        date: short_date(commit.author()?.time()),
         subject: commit.message()?.summary().to_str_lossy().into_owned(),
         blob,
     })
+}
+
+/// `--date=short`; a date that does not parse is shown as unknown, the listing goes
+/// on. (git prints 1970-01-01 for one past any date.)
+fn short_date(time: Result<gix::date::Time, gix::Error>) -> String {
+    time.map_or_else(
+        |_| "unknown date".to_owned(),
+        |t| t.format_or_unix(gix::date::time::format::SHORT),
+    )
 }

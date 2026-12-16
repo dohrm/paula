@@ -73,6 +73,17 @@ impl Fixture {
         self.git(&["commit", "-q", "-m", "base"]);
     }
 
+    /// git's trimmed stdout, under the same hermetic setup as [`Self::git`].
+    fn git_stdout(&self, args: &[&str]) -> String {
+        let out = hermetic(Command::new("git"), &self.dir)
+            .args(args)
+            .current_dir(&self.dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
     fn retire(&self, file: &str, message: &str) {
         self.git(&["rm", "-q", file]);
         self.git(&["commit", "-q", "-m", message]);
@@ -712,6 +723,67 @@ fn retired_still_reads_the_archive_once_the_last_record_and_its_dir_are_gone() {
             "1 retired record(s) — deleted from docs/adr/, kept in git history:\n  ADR-0001  x\n",
         );
     }
+}
+
+#[test]
+fn retired_counts_only_records_deleted_directly_from_the_corpus_dir() {
+    // As the oracle: `git log -- <dir>` sees the nested deletion, then the dirname
+    // filter keeps it out. A subdirectory holds no records of this corpus.
+    let f = Fixture::new();
+    f.write("docs/adr/0001-x.md", RECORD);
+    f.write("docs/adr/sub/0005-nested.md", RECORD);
+    f.commit_base();
+    f.retire("docs/adr/sub/0005-nested.md", "drop the nested one");
+    let r = f.paula(&["adr", "retired"]);
+    assert_eq!(r.code, Some(0), "{}", r.out);
+    assert_has(&r, "no record has been retired from docs/adr/.");
+}
+
+#[test]
+fn retired_names_git_show_when_a_deleted_version_cannot_be_read() {
+    let f = Fixture::new();
+    f.write("docs/adr/0001-x.md", RECORD);
+    f.write("docs/adr/0002-y.md", RECORD);
+    f.commit_base();
+    let blob = f.git_stdout(&["rev-parse", "HEAD:docs/adr/0001-x.md"]);
+    f.retire("docs/adr/0001-x.md", "retire");
+    let (dir, file) = blob.split_at(2);
+    fs::remove_file(f.path(&format!(".git/objects/{dir}/{file}"))).unwrap();
+    let r = f.paula(&["adr", "retired"]);
+    assert_eq!(r.code, Some(2), "{}", r.out);
+    assert_has(&r, "reading retired records failed (git show)");
+}
+
+#[test]
+fn retired_lists_a_deletion_whose_author_date_is_malformed() {
+    // A timestamp past any date: git prints 1970-01-01; paula says it does not know.
+    let f = Fixture::new();
+    f.write("docs/adr/0001-x.md", RECORD);
+    f.write("docs/adr/0002-y.md", RECORD);
+    f.commit_base();
+    f.git(&["rm", "-q", "docs/adr/0001-x.md"]);
+    let tree = f.git_stdout(&["write-tree"]);
+    let parent = f.git_stdout(&["rev-parse", "HEAD"]);
+    f.write(
+        "broken-commit",
+        &format!(
+            "tree {tree}\nparent {parent}\nauthor t <t@example.invalid> 99999999999999999999 +0000\n\
+             committer t <t@example.invalid> 1600000000 +0000\n\nretire with a broken date\n"
+        ),
+    );
+    let commit = f.git_stdout(&[
+        "hash-object",
+        "-t",
+        "commit",
+        "-w",
+        "--literally",
+        "broken-commit",
+    ]);
+    f.git(&["update-ref", "HEAD", &commit]);
+    let r = f.paula(&["adr", "retired"]);
+    assert_eq!(r.code, Some(0), "{}", r.out);
+    assert_has(&r, "1 retired record(s)");
+    assert_has(&r, "unknown date — retire with a broken date");
 }
 
 #[test]

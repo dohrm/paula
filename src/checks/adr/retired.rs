@@ -95,7 +95,7 @@ fn retired_records(
             continue;
         }
         // The version the deleting commit removed: the record's last words.
-        let text = String::from_utf8_lossy(&repo.blob(deleted.blob, WHAT)?).into_owned();
+        let text = String::from_utf8_lossy(&repo.deleted_text(&deleted, WHAT)?).into_owned();
         let record = Retired {
             file: deleted.file,
             commit: deleted.commit,
