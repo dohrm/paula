@@ -20,19 +20,42 @@
 
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use clap::Subcommand;
 use regex::Regex;
 
 use crate::config::{self, Adr, ConfigError, UnitCeiling};
-use crate::exit;
+use crate::report::{Report, exit};
+use crate::support::git::{self, GitError};
+use crate::support::{markdown, paths};
 
-mod git;
 mod references;
 mod retired;
 
-pub use retired::retired;
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Fail on a status an agent cannot set; warn on budget and dangling references.
+    Check {
+        /// Fail on the warnings too.
+        #[arg(long)]
+        strict: bool,
+    },
+    /// List the records deleted from the corpus, or print one's last version.
+    Retired {
+        /// A record number: NNNN or ADR-NNNN.
+        id: Option<String>,
+    },
+}
+
+pub fn run(root: &Path, command: &Command) -> Report {
+    let result = match command {
+        Command::Check { strict } => check(root, *strict),
+        Command::Retired { id } => retired::retired(root, id.as_deref()),
+    };
+    result.unwrap_or_else(|e| Report::stopped(e.exit_code(), e))
+}
 
 const KNOWN_STATUSES: [&str; 5] = [
     "Proposed",
@@ -65,38 +88,14 @@ fn pattern(re: &str) -> Regex {
     Regex::new(re).expect("a literal pattern compiles")
 }
 
-/// What a command prints and the exit code it ends with. `main` writes it out.
-#[derive(Debug, Default)]
-pub struct Report {
-    pub out: String,
-    pub err: String,
-    pub exit: u8,
-}
-
-impl Report {
-    fn say(&mut self, line: &str) {
-        self.out.push_str(line);
-        self.out.push('\n');
-    }
-
-    fn warn(&mut self, line: &str) {
-        self.err.push_str(line);
-        self.err.push('\n');
-    }
-}
-
 /// Every way `paula adr` stops before a verdict. An invalid `paula.toml` is a
 /// violation (see [`ConfigError::exit_code`]); everything else cannot answer.
 #[derive(Debug, thiserror::Error)]
 pub enum AdrError {
     #[error(transparent)]
     Config(#[from] ConfigError),
-    #[error("{what} failed (git {subcommand}): {why}")]
-    Git {
-        what: &'static str,
-        subcommand: String,
-        why: String,
-    },
+    #[error(transparent)]
+    Git(#[from] GitError),
     #[error("{path}: cannot list the decision records: {source}")]
     ReadDir { path: PathBuf, source: io::Error },
     #[error("{path}: cannot read the record: {source}")]
@@ -113,7 +112,7 @@ impl AdrError {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Config(e) => e.exit_code(),
-            Self::Git { .. }
+            Self::Git(_)
             | Self::ReadDir { .. }
             | Self::ReadRecord { .. }
             | Self::Resolve { .. }
@@ -158,7 +157,7 @@ impl Corpus {
             let entry = entry.map_err(read_dir)?;
             let name = entry.file_name().to_string_lossy().into_owned();
             let is_file = entry.file_type().map_err(read_dir)?.is_file();
-            if is_file && name.ends_with(".md") && name.to_lowercase() != "readme.md" {
+            if is_file && markdown::is_content_file(&name) {
                 names.push(name);
             }
         }
@@ -219,7 +218,7 @@ fn locate(corpus: &Corpus, what: &'static str) -> Result<Located, AdrError> {
         path: corpus.path.clone(),
         source,
     })?;
-    let mut head = lexical(&absolute);
+    let mut head = paths::normalize(&absolute);
     let mut tail = Vec::new();
     while !head.exists() {
         let (Some(name), Some(parent)) = (head.file_name(), head.parent()) else {
@@ -234,23 +233,6 @@ fn locate(corpus: &Corpus, what: &'static str) -> Result<Located, AdrError> {
     Ok(Located { top, corpus })
 }
 
-/// `..` and `.` resolved on the text, as Node's `path.resolve` does.
-fn lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
-                out.push(component);
-            }
-        }
-    }
-    out
-}
-
 /// One record's verdicts.
 struct Record {
     words: usize,
@@ -260,7 +242,7 @@ struct Record {
 }
 
 /// `paula adr check`.
-pub fn check(root: &Path, strict: bool) -> Result<Report, AdrError> {
+fn check(root: &Path, strict: bool) -> Result<Report, AdrError> {
     let corpus = Corpus::load(root)?;
     let names = corpus.records()?;
     let mut report = Report::default();

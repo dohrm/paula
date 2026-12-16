@@ -14,13 +14,26 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use clap::Subcommand;
 
 use crate::config::{self, Budget, ConfigError, DocBudgets, Docs};
-use crate::exit;
+use crate::report::{Report, exit};
+use crate::support::markdown;
+use crate::support::paths::{normalize, parent};
 
 mod experience;
-mod markdown;
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Indexes and units agree, contracts are well-formed; budgets warn.
+    Check {
+        /// Promote budget warnings to failures.
+        #[arg(long)]
+        strict: bool,
+    },
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum DocsError {
@@ -41,40 +54,26 @@ impl DocsError {
     }
 }
 
-/// What the command prints and how it exits; `main` only relays it.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Report {
-    pub stdout: String,
-    pub stderr: String,
-    pub code: u8,
-}
-
-/// Runs the check on the repository at `root`.
-pub fn check(root: &Path, strict: bool) -> Report {
-    match run(root, strict) {
-        Ok(report) => report,
-        Err(e) => Report {
-            stdout: String::new(),
-            stderr: format!("docs check: {e}\n"),
-            code: e.exit_code(),
-        },
+pub fn run(root: &Path, command: &Command) -> Report {
+    match command {
+        Command::Check { strict } => check(root, *strict)
+            .unwrap_or_else(|e| Report::stopped(e.exit_code(), format!("docs check: {e}"))),
     }
 }
 
-fn run(root: &Path, strict: bool) -> Result<Report, DocsError> {
+/// Runs the check on the repository at `root`.
+fn check(root: &Path, strict: bool) -> Result<Report, DocsError> {
     let docs = config::load(root)?.map(|c| c.docs).unwrap_or_default();
     let repo = Repo { root };
     // A repository with no docs is not a failing one: the gate can be wired before the
     // first document exists.
     if !repo.is_dir(&docs.dir) {
-        return Ok(Report {
-            stdout: format!(
-                "docs check: no {}/ directory — nothing to check.\n",
-                docs.dir.display()
-            ),
-            stderr: String::new(),
-            code: exit::CLEAN,
-        });
+        let mut report = Report::default();
+        report.say(&format!(
+            "docs check: no {}/ directory — nothing to check.",
+            docs.dir.display()
+        ));
+        return Ok(report);
     }
     let dir = normalize(&docs.dir);
     let mut found = Findings::default();
@@ -438,7 +437,7 @@ fn md_files(repo: &Repo<'_>, dir: &Path) -> Result<Vec<PathBuf>, DocsError> {
     Ok(repo
         .entries(dir)?
         .into_iter()
-        .filter(|(name, _)| name.ends_with(".md") && name.to_lowercase() != "readme.md")
+        .filter(|(name, _)| markdown::is_content_file(name))
         .map(|(name, _)| dir.join(name))
         .collect())
 }
@@ -495,21 +494,22 @@ fn render(docs: &Docs, found: &Findings, strict: bool) -> Report {
     } else {
         format!(" ({} advisory warning(s) above)", found.warnings.len())
     };
-    Report {
-        stdout: format!(
-            "docs check: {}/ in order.{advisory}{note}\n",
-            docs.dir.display()
-        ),
-        stderr,
-        code: exit::CLEAN,
-    }
+    let mut report = Report {
+        err: stderr,
+        ..Report::default()
+    };
+    report.say(&format!(
+        "docs check: {}/ in order.{advisory}{note}",
+        docs.dir.display()
+    ));
+    report
 }
 
 fn failed(stderr: String) -> Report {
     Report {
-        stdout: String::new(),
-        stderr,
-        code: exit::VIOLATION,
+        out: String::new(),
+        err: stderr,
+        exit: exit::VIOLATION,
     }
 }
 
@@ -539,35 +539,6 @@ fn warnings_text(warnings: &[Warning], strict: bool, note: &str) -> String {
     out.push_str(&format!(
         "\nBudgets and shapes: rules/product/documents.md{advisory}{note}\n"
     ));
-    out
-}
-
-// ------------------------------------------------------------------- paths
-
-/// The directory holding `file`; empty for a bare name.
-fn parent(file: &Path) -> &Path {
-    file.parent().unwrap_or(Path::new(""))
-}
-
-/// Lexical normalization (`.` dropped, `a/..` folded), like Node's `path.normalize`:
-/// link targets may not exist, so the filesystem is never asked.
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => match out.components().next_back() {
-                Some(Component::Normal(_)) => {
-                    out.pop();
-                }
-                Some(Component::RootDir | Component::Prefix(_)) => {}
-                None | Some(Component::ParentDir | Component::CurDir) => out.push(".."),
-            },
-            Component::Normal(_) | Component::RootDir | Component::Prefix(_) => {
-                out.push(component);
-            }
-        }
-    }
     out
 }
 

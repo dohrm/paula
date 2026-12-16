@@ -1,18 +1,4 @@
-use super::markdown::*;
 use super::*;
-
-#[test]
-fn normalize_folds_dots_lexically() {
-    assert_eq!(
-        normalize(Path::new("docs/./plan/../prd/a.md")),
-        PathBuf::from("docs/prd/a.md")
-    );
-    assert_eq!(
-        normalize(Path::new("docs/../../x.md")),
-        PathBuf::from("../x.md")
-    );
-    assert_eq!(normalize(Path::new("/../x")), PathBuf::from("/x"));
-}
 
 #[test]
 fn index_links_stop_at_anchor_space_and_paren() {
@@ -82,8 +68,9 @@ fn http_urls_need_a_host() {
 }
 
 #[test]
-fn zero_budget_never_exceeded_by_unlimited() {
-    assert!(Budget::Ceiling(500).exceeded_by(501));
-    assert!(!Budget::Ceiling(500).exceeded_by(500));
-    assert!(!Budget::Unlimited.exceeded_by(usize::MAX));
+fn a_readme_is_not_content_whatever_its_case() {
+    assert!(is_content_file("0001-x.md"));
+    assert!(!is_content_file("README.md"));
+    assert!(!is_content_file("Readme.md"));
+    assert!(!is_content_file("notes.txt"));
 }

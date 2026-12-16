@@ -13,8 +13,10 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{AdrError, Corpus, Report, git, locate, pattern};
+use super::{AdrError, Corpus, locate, pattern};
 use crate::config;
+use crate::report::Report;
+use crate::support::git;
 
 static ADR_ID: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?-u:\b)ADR-([0-9]{4})(?-u:\b)"));
 /// A link to a record's file: `docs/adr/NNNN-slug.md`, `../adr/NNNN-slug.md`.

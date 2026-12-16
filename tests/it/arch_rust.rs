@@ -103,7 +103,17 @@ impl Repo {
     }
 
     fn run(&self) -> (Option<i32>, String, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_paula"))
+        self.run_with_path(None)
+    }
+
+    /// Runs paula with `path_dir` first on PATH when given.
+    fn run_with_path(&self, path_dir: Option<&Path>) -> (Option<i32>, String, String) {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_paula"));
+        if let Some(dir) = path_dir {
+            let path = std::env::var("PATH").unwrap_or_default();
+            cmd.env("PATH", format!("{}:{path}", dir.display()));
+        }
+        let out = cmd
             .args(["arch", "rust", "--root"])
             .arg(&self.dir)
             .env("CARGO_NET_OFFLINE", "true")
@@ -346,4 +356,35 @@ fn an_exception_never_tolerates_an_adapter_member() {
     assert_eq!(code, Some(1), "{err}");
     assert_contains(&err, "domain reaches adapter, a non-core workspace member");
     assert_contains(&err, "stale exception domain -> adapter");
+}
+
+/// A `cargo` first on PATH that lists the members with the real cargo, then answers the
+/// per-member `cargo tree` with `tree`.
+fn fake_cargo(repo: &Repo, tree: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in *\" --workspace \"*) exec '{}' \"$@\";; esac\nprintf '{tree}'\n",
+        env!("CARGO")
+    );
+    repo.write("bin/cargo", &script);
+    let shim = repo.dir.join("bin/cargo");
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+    repo.dir.join("bin")
+}
+
+#[test]
+fn a_tree_not_rooted_at_the_core_member_cannot_answer() {
+    let repo = Repo::new("bad-tree", CORE);
+    for tree in [
+        "",
+        "garbage\\n",
+        "0adapter v0.1.0\\n1sqlx v0.1.0\\n",
+        "1sqlx v0.1.0\\n",
+    ] {
+        let bin = fake_cargo(&repo, tree);
+        let (code, out, err) = repo.run_with_path(Some(&bin));
+        assert_eq!(code, Some(2), "{tree:?}: {out}{err}");
+        assert_contains(&err, "cargo tree");
+        assert_contains(&err, "domain");
+    }
 }

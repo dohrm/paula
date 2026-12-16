@@ -8,8 +8,10 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{AdrError, Corpus, Report, git, locate, pattern};
-use crate::exit;
+use super::{AdrError, Corpus, locate, pattern};
+use crate::report::Report;
+use crate::report::exit;
+use crate::support::git;
 
 static RETIRED_ID: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)^(?:ADR-)?([0-9]{1,4})$"));
 static RECORD_NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"^([0-9]{4})-[^/]*\.md$"));
@@ -41,7 +43,7 @@ struct Retired {
 }
 
 /// `id`: `NNNN`, `ADR-NNNN` or a shorter number; empty means "list them all".
-pub fn retired(root: &Path, id: Option<&str>) -> Result<Report, AdrError> {
+pub(super) fn retired(root: &Path, id: Option<&str>) -> Result<Report, AdrError> {
     let only = parse_id(id)?;
     let corpus = Corpus::load(root)?;
     let mut report = Report::default();

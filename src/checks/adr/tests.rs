@@ -30,14 +30,6 @@ fn only_second_level_headings_outside_the_canonical_five_are_odd() {
 }
 
 #[test]
-fn a_spelling_with_parent_dirs_resolves_on_the_text() {
-    assert_eq!(
-        lexical(Path::new("/a/src/../docs/./adr")),
-        PathBuf::from("/a/docs/adr")
-    );
-}
-
-#[test]
 fn every_pattern_compiles() {
     for re in [&STATUS_LINE, &STATUS_IN_DIFF, &HEADING] {
         assert!(!re.as_str().is_empty());

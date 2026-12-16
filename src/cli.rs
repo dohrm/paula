@@ -1,0 +1,34 @@
+//! The command line: `paula [--root <dir>] <command> <subcommand>`. Each command's own
+//! arguments live with its check, in `paula::checks`.
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+use paula::checks::{adr, arch, config, docs};
+
+/// Deterministic architecture checks: ADRs, living docs, hexagonal boundaries.
+#[derive(Parser)]
+#[command(version, about)]
+pub struct Cli {
+    /// Repository root, where `paula.toml` is looked up.
+    #[arg(long, global = true, default_value = ".")]
+    pub root: PathBuf,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand)]
+pub enum Command {
+    /// The `paula.toml` declaration itself.
+    #[command(subcommand)]
+    Config(config::Command),
+    /// Architecture decision records: status lines, budget, dangling references.
+    #[command(subcommand)]
+    Adr(adr::Command),
+    /// The hexagonal dependency rule: the core reaches no infrastructure, no adapter.
+    #[command(subcommand)]
+    Arch(arch::Command),
+    /// The living documents: PRD, PLAN, experience contracts.
+    #[command(subcommand)]
+    Docs(docs::Command),
+}

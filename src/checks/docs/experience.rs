@@ -11,8 +11,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::markdown;
-use super::{DocsError, Repo, normalize, parent};
+use super::{DocsError, Repo};
+use crate::support::markdown;
+use crate::support::paths::{normalize, parent};
 
 const REQUIRED_FIELDS: [&str; 5] = ["ID", "Actor", "Scope", "Status", "Visual policy"];
 const REQUIRED_SECTIONS: [&str; 6] = [
@@ -108,7 +109,7 @@ fn contract_files(repo: &Repo<'_>, dir: &Path) -> Result<Vec<PathBuf>, DocsError
         let path = dir.join(&name);
         if is_dir {
             out.extend(contract_files(repo, &path)?);
-        } else if name.ends_with(".md") && name.to_lowercase() != "readme.md" {
+        } else if markdown::is_content_file(&name) {
             out.push(path);
         }
     }

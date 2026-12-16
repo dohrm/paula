@@ -21,6 +21,15 @@ real invariant keeps `#[allow(..., reason = "...")]`).
 - Plain data and functions; no trait with a single implementation.
 - A new dependency needs a reason in the commit message.
 
+## Code layout
+
+- `src/checks/<command>`: one module per command, exposing its clap `Command` and
+  `run(root, &Command) -> Report`. A new command is a module there, a variant in
+  `src/cli.rs` and one arm in `main`'s match — no trait, no registry.
+- `src/report.rs`: the `Report` every check returns, and the exit codes.
+- `src/config/`: `paula.toml` (schema, load). `src/support/`: what checks share
+  (Markdown, paths, the git and process subprocess wrappers).
+
 ## Test layout
 
 - Unit tests: `src/foo/tests.rs`, declared by `#[cfg(test)] mod tests;` as the last

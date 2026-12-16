@@ -2,7 +2,7 @@
 //! expressions do. No parser: a document is judged on the text a reader sees.
 
 /// Targets of `](target` — the index-to-unit links. Stops at `)`, whitespace or `#`.
-pub(super) fn link_targets(text: &str) -> Vec<&str> {
+pub fn link_targets(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find("](") {
@@ -20,7 +20,7 @@ pub(super) fn link_targets(text: &str) -> Vec<&str> {
 
 /// Destinations of inline links `[text](dest)` or `[text](<dest> "title")`, angle
 /// brackets removed.
-pub(super) fn links(text: &str) -> Vec<String> {
+pub fn links(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(offset) = text.get(from..).and_then(|t| t.find('[')) {
@@ -78,7 +78,7 @@ fn closing(tail: &str) -> Option<&str> {
 
 /// The text with fenced code blocks (``` or ~~~, closed by the same fence) blanked: a
 /// quoted template is not the document's own content.
-pub(super) fn without_code(text: &str) -> String {
+pub fn without_code(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut out: Vec<&str> = Vec::with_capacity(lines.len());
     let mut i = 0;
@@ -124,7 +124,7 @@ fn fence_close(lines: &[&str], open: usize, ch: char, run: usize) -> Option<usiz
 }
 
 /// The text before the first `## ` heading: where metadata fields live.
-pub(super) fn header(text: &str) -> String {
+pub fn header(text: &str) -> String {
     text.split('\n')
         .take_while(|l| !l.starts_with("## "))
         .collect::<Vec<_>>()
@@ -132,7 +132,7 @@ pub(super) fn header(text: &str) -> String {
 }
 
 /// The trimmed body of the first `## <heading>` section; empty when absent.
-pub(super) fn section(text: &str, heading: &str) -> String {
+pub fn section(text: &str, heading: &str) -> String {
     let mut body: Option<Vec<&str>> = None;
     for line in text.split('\n') {
         if let Some(title) = line.strip_prefix("## ") {
@@ -151,7 +151,7 @@ pub(super) fn section(text: &str, heading: &str) -> String {
 }
 
 /// `- **Key**: value` lines, in order, values trimmed.
-pub(super) fn fields(header: &str) -> Vec<(&str, &str)> {
+pub fn fields(header: &str) -> Vec<(&str, &str)> {
     header
         .split('\n')
         .filter_map(|line| {
@@ -166,7 +166,7 @@ pub(super) fn fields(header: &str) -> Vec<(&str, &str)> {
 }
 
 /// `## Phase` headings: the legacy single-file plan's unit marker.
-pub(super) fn phase_headings(text: &str) -> usize {
+pub fn phase_headings(text: &str) -> usize {
     let lines: Vec<&str> = text.split('\n').collect();
     let last = lines.len().saturating_sub(1);
     lines
@@ -186,7 +186,7 @@ pub(super) fn phase_headings(text: &str) -> usize {
 }
 
 /// Headings (`#` to `######`) that say `(continued)`, case-insensitive, trimmed.
-pub(super) fn continued_headings(text: &str) -> Vec<&str> {
+pub fn continued_headings(text: &str) -> Vec<&str> {
     text.split('\n')
         .map(|line| line.strip_suffix('\r').unwrap_or(line))
         .filter(|line| {
@@ -203,7 +203,7 @@ pub(super) fn continued_headings(text: &str) -> Vec<&str> {
 }
 
 /// `^[a-z]+:` — a scheme of letters (the index-link filter).
-pub(super) fn has_letter_scheme(href: &str) -> bool {
+pub fn has_letter_scheme(href: &str) -> bool {
     href.find(':').is_some_and(|colon| {
         colon > 0
             && href
@@ -213,7 +213,7 @@ pub(super) fn has_letter_scheme(href: &str) -> bool {
 }
 
 /// `^[a-z][a-z0-9+.-]*:` — any URI scheme.
-pub(super) fn has_scheme(href: &str) -> bool {
+pub fn has_scheme(href: &str) -> bool {
     let Some(colon) = href.find(':') else {
         return false;
     };
@@ -230,7 +230,7 @@ pub(super) fn has_scheme(href: &str) -> bool {
 }
 
 /// `decodeURIComponent`: `None` on a malformed escape or bytes that are not UTF-8.
-pub(super) fn percent_decode(text: &str) -> Option<String> {
+pub fn percent_decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -256,7 +256,7 @@ fn hex(b: u8) -> Option<u8> {
 
 /// An `http(s)://` URL with a host and, if any, a numeric port. The oracle asks a full
 /// WHATWG parser; this keeps the part that catches a mistyped reference.
-pub(super) fn is_valid_http_url(href: &str) -> bool {
+pub fn is_valid_http_url(href: &str) -> bool {
     let lower = href.to_ascii_lowercase();
     let scheme_len = if lower.starts_with("https://") {
         8
@@ -282,7 +282,16 @@ pub(super) fn is_valid_http_url(href: &str) -> bool {
 }
 
 /// `^https?://`, case-insensitive.
-pub(super) fn is_http(href: &str) -> bool {
+pub fn is_http(href: &str) -> bool {
     let lower = href.get(..8).unwrap_or(href).to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://")
 }
+
+/// A Markdown file that holds content: every `.md` but a README, which describes its
+/// directory instead of being one of its records, units or contracts.
+pub fn is_content_file(name: &str) -> bool {
+    name.ends_with(".md") && name.to_lowercase() != "readme.md"
+}
+
+#[cfg(test)]
+mod tests;

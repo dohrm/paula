@@ -18,10 +18,10 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::config::{self, ConfigError, Exception, Hexagonal, Lang, Module};
-use crate::exit;
+use crate::report::{Report, exit};
+use crate::support::process;
 
 /// Infrastructure the core never reaches: format-specific serialization, database
 /// drivers, web frameworks, HTTP clients, auth implementations. Each is a decision the
@@ -61,6 +61,16 @@ pub enum ArchError {
         command: String,
         detail: String,
     },
+    #[error(
+        "{PREFIX}: `cargo tree -p {member}` in {}: expected its first line to be \
+         `0{member} v…`, got {}; cannot read the dependency tree",
+        .dir.display(), .first.as_deref().map_or_else(|| "no output".to_owned(), |l| format!("`{l}`"))
+    )]
+    UnexpectedTree {
+        dir: PathBuf,
+        member: String,
+        first: Option<String>,
+    },
     #[error("{PREFIX}: {}: cannot read: {source}", .path.display())]
     ReadManifest { path: PathBuf, source: io::Error },
     #[error("{PREFIX}: {}: {source}", .path.display())]
@@ -89,9 +99,10 @@ impl ArchError {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Config(e) => e.exit_code(),
-            Self::Cargo { .. } | Self::ReadManifest { .. } | Self::ParseManifest { .. } => {
-                exit::CANNOT_ANSWER
-            }
+            Self::Cargo { .. }
+            | Self::UnexpectedTree { .. }
+            | Self::ReadManifest { .. }
+            | Self::ParseManifest { .. } => exit::CANNOT_ANSWER,
             Self::NoDeclaration { .. } | Self::UnknownCore { .. } | Self::StrayWire { .. } => {
                 exit::VIOLATION
             }
@@ -127,28 +138,21 @@ pub struct ModuleReport {
     pub stale: Vec<Exception>,
 }
 
-#[derive(Debug)]
-pub struct Report {
-    pub modules: Vec<ModuleReport>,
-}
-
-impl Report {
-    pub fn exit_code(&self) -> u8 {
-        let failed = self
-            .modules
-            .iter()
-            .any(|m| !m.violations.is_empty() || !m.stale.is_empty());
-        if failed { exit::VIOLATION } else { exit::CLEAN }
-    }
-
-    /// The text for stdout (verdicts, tolerated edges) and for stderr (violations).
-    pub fn render(&self) -> (String, String) {
-        let mut out = String::new();
-        let mut err = String::new();
-        for m in &self.modules {
-            render_module(m, &mut out, &mut err);
+/// `paula arch rust`: stdout carries verdicts and tolerated edges, stderr violations.
+pub fn run(root: &Path) -> Report {
+    match check(root) {
+        Ok(modules) => {
+            let mut report = Report::default();
+            for m in &modules {
+                render_module(m, &mut report.out, &mut report.err);
+            }
+            let failed = modules
+                .iter()
+                .any(|m| !m.violations.is_empty() || !m.stale.is_empty());
+            report.exit = if failed { exit::VIOLATION } else { exit::CLEAN };
+            report
         }
-        (out, err)
+        Err(e) => Report::stopped(e.exit_code(), e),
     }
 }
 
@@ -203,7 +207,7 @@ fn render_module(m: &ModuleReport, out: &mut String, err: &mut String) {
 }
 
 /// Checks every Rust module of `root/paula.toml` that declares a hexagonal core.
-pub fn check(root: &Path) -> Result<Report, ArchError> {
+fn check(root: &Path) -> Result<Vec<ModuleReport>, ArchError> {
     let no_declaration = || ArchError::NoDeclaration {
         root: root.to_path_buf(),
     };
@@ -221,7 +225,7 @@ pub fn check(root: &Path) -> Result<Report, ArchError> {
     if modules.is_empty() {
         return Err(no_declaration());
     }
-    Ok(Report { modules })
+    Ok(modules)
 }
 
 fn check_module(root: &Path, module: &Module, hex: &Hexagonal) -> Result<ModuleReport, ArchError> {
@@ -268,6 +272,7 @@ fn check_module(root: &Path, module: &Module, hex: &Hexagonal) -> Result<ModuleR
     for (name, table) in &tables {
         let features = enabled_features(table, &hex.wire_features);
         let tree = cargo(&dir, &tree_args(name, &features))?;
+        rooted_at(&dir, name, &tree)?;
         hits.extend(walk(name, &tree, &members, &hex.core, &forbidden));
     }
     Ok(sort_hits(module, hex, hits))
@@ -348,15 +353,25 @@ fn cargo(dir: &Path, args: &[String]) -> Result<String, ArchError> {
         command: args.first().cloned().unwrap_or_default(),
         detail,
     };
-    let out = Command::new("cargo")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .map_err(|e| failed(e.to_string()))?;
+    let out = process::run("cargo", args, dir, &[]).map_err(|e| failed(e.to_string()))?;
     if !out.status.success() {
         return Err(failed(String::from_utf8_lossy(&out.stderr).into_owned()));
     }
     String::from_utf8(out.stdout).map_err(|e| failed(format!("output is not UTF-8: {e}")))
+}
+
+/// The walk reads depths, so a tree it cannot read would report clean having walked
+/// nothing: its first line must be the member itself, at depth 0.
+fn rooted_at(dir: &Path, member: &str, tree: &str) -> Result<(), ArchError> {
+    let first = tree.lines().next();
+    if first.and_then(parse_tree_line) == Some((0, member)) {
+        return Ok(());
+    }
+    Err(ArchError::UnexpectedTree {
+        dir: dir.to_path_buf(),
+        member: member.to_owned(),
+        first: first.map(str::to_owned),
+    })
 }
 
 /// Workspace members by package name, to their manifest path.
