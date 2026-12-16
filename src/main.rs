@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use paula::config::{self, ConfigError};
-use paula::exit;
+use paula::{docs, exit};
 
 /// Deterministic architecture checks: ADRs, living docs, hexagonal boundaries.
 #[derive(Parser)]
@@ -21,6 +21,19 @@ enum Command {
     /// The `paula.toml` declaration itself.
     #[command(subcommand)]
     Config(ConfigCommand),
+    /// The living documents: PRD, PLAN, experience contracts.
+    #[command(subcommand)]
+    Docs(DocsCommand),
+}
+
+#[derive(Subcommand)]
+enum DocsCommand {
+    /// Indexes and units agree, contracts are well-formed; budgets warn.
+    Check {
+        /// Promote budget warnings to failures.
+        #[arg(long)]
+        strict: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -33,6 +46,12 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Config(ConfigCommand::Check) => config_check(&cli.root),
+        Command::Docs(DocsCommand::Check { strict }) => {
+            let report = docs::check(&cli.root, strict);
+            eprint!("{}", report.stderr);
+            print!("{}", report.stdout);
+            ExitCode::from(report.code)
+        }
     }
 }
 

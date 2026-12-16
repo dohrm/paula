@@ -122,3 +122,33 @@ fn absent_file_means_conventions() {
     assert!(load(&dir).unwrap().is_none());
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn docs_budgets_default_to_undeclared() {
+    let config = parse_str("version = 1").unwrap();
+    assert_eq!(config.docs, Docs::default());
+    assert_eq!(config.docs.dir, PathBuf::from("docs"));
+}
+
+#[test]
+fn docs_budgets_parse_integers_and_none() {
+    let config = parse_str(
+        "version = 1\n[docs]\nindex-ceiling = 800\n[docs.plan]\nunit-ceiling = \"none\"\nsplit-at = 8",
+    )
+    .unwrap();
+    assert_eq!(config.docs.index_ceiling, Some(Budget::Ceiling(800)));
+    assert_eq!(config.docs.plan.unit_ceiling, Some(Budget::Unlimited));
+    assert_eq!(config.docs.plan.split_at, Some(Budget::Ceiling(8)));
+    assert_eq!(config.docs.prd, DocBudgets::default());
+}
+
+#[test]
+fn docs_budget_zero_negative_float_or_word_is_refused() {
+    for value in ["0", "-1", "1.5", "\"unlimited\""] {
+        let err = parse_str(&format!("version = 1\n[docs]\nindex-ceiling = {value}")).unwrap_err();
+        assert!(
+            err.to_string().contains("positive integer"),
+            "{value}: {err}"
+        );
+    }
+}
