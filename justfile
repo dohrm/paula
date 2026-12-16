@@ -1,9 +1,22 @@
 # Gates — the same commands locally, in hooks and in CI.
 
-check: lint
+check: lint secret-scan
     cargo test --all-targets
     cargo deny check bans licenses sources
     cargo machete --skip-target-dir
+    just self
+
+# paula checks paula: every ported check runs on this repository.
+self:
+    cargo run -q -- config check
+
+# ADR-0002: refuse a tracked env file by name, then scan the history with gitleaks.
+secret-scan:
+    #!/usr/bin/env sh
+    set -eu
+    tracked=$(git ls-files -- '.env' '.env.*' '**/.env' '**/.env.*' | grep -v '\.env\.example$' || true)
+    if [ -n "$tracked" ]; then echo "secret-scan: tracked env file(s): $tracked" >&2; exit 1; fi
+    gitleaks git --no-banner --redact .
 
 # Clippy restriction lints mirror claude-rules' rust-lint: everywhere, then production only.
 lint:

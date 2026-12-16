@@ -1,0 +1,38 @@
+# paula — agent instructions
+
+paula is a Rust CLI of deterministic architecture checks. Its stable contract is the
+command names, the exit codes (`paula::exit`: 0 clean, 1 violation, 2 cannot answer)
+and `paula.toml`. Decisions in force: `docs/adr/`. Artifacts are written in English.
+
+## Done means
+
+`just check` green after a fresh run: fmt, clippy (restriction lints), tests,
+cargo-deny, cargo-machete, secret-scan, and **paula checking itself** (`just self`).
+Never bypass a gate: no `#[ignore]`, no weakened assertion, no bare `#[allow]` (a
+real invariant keeps `#[allow(..., reason = "...")]`).
+
+## Rust discipline
+
+- No `unwrap` / `expect` / `panic!` / `&s[i..j]` outside tests (clippy enforces).
+  Text is processed with `find`, `split`, `char_indices`, `get(..)`.
+- Errors: one `thiserror` enum per module boundary, variants named after what failed,
+  no `Other(String)`. Messages name the file and say what to do.
+- Functions ≤ 50 lines (hard 100). Exhaustive `match`, no `_` on meaningful variants.
+- Plain data and functions; no trait with a single implementation.
+- A new dependency needs a reason in the commit message.
+
+## Test layout
+
+- Unit tests: `src/foo/tests.rs`, declared by `#[cfg(test)] mod tests;` as the last
+  item of `src/foo.rs`. No inline `mod tests { }`, no `#[path]`.
+- Integration tests: one crate, `tests/it/main.rs`, one module per subject. They drive
+  the built binary (`env!("CARGO_BIN_EXE_paula")`) on fixture repositories created in
+  a temp dir: exit code and output are the contract.
+- `main.rs` only parses arguments and calls the library.
+
+## Porting a check from claude-rules
+
+Each V0 check ports a `kit/` script of `github.com/dohrm/claude-rules`. The script is
+the **oracle**: port its test cases as integration tests, run both on the same fixtures
+while porting, and keep its verdicts and the substance of its messages. A divergence
+is either a bug in the port or a deliberate change written in the commit message.
