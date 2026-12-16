@@ -6,6 +6,7 @@
 pub mod adr;
 pub mod arch;
 pub mod config;
+pub mod docs;
 
 /// Exit codes are part of the stable contract, shared by every command.
 pub mod exit {

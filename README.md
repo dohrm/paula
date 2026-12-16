@@ -44,7 +44,15 @@ forbid = { extend = ["redis"] }   # extends the built-in list, never replaces it
 from = "domain"
 to = "serde_json"
 reason = "legacy JSON column; tracked in #142"   # refused without a reason
+
+[docs]                            # `paula docs check`; every budget is optional
+dir = "docs"
+index-ceiling = 500               # words; fallback for a document without its own
+plan = { unit-ceiling = 600, split-lines = 400, split-at = 6 }
+prd = { index-ceiling = 1500 }    # a budget is a positive integer, or "none"
 ```
+
+A declared budget is reported as overridden in the check's output.
 
 ## Commands
 
@@ -53,7 +61,7 @@ reason = "legacy JSON column; tracked in #142"   # refused without a reason
 | `paula config check` | available |
 | `paula adr check [--strict]` | available, ported from claude-rules `adr-check.mjs` |
 | `paula adr retired [NNNN]` | available: records deleted from the corpus, read from git history |
-| `paula docs check` | V0, ported from `docs-check.mjs` + `experience-check.mjs` |
+| `paula docs check [--strict]` | available, ported from `docs-check.mjs` + `experience-check.mjs` |
 | `paula arch rust` | available, ported from `hexagonal-check.mjs` |
 
 `paula arch rust` resolves each `core` package of a `lang = "rust"` module with a

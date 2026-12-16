@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use paula::adr::{self, AdrError, Report};
 use paula::config;
-use paula::{arch, exit};
+use paula::{arch, docs, exit};
 
 /// Deterministic architecture checks: ADRs, living docs, hexagonal boundaries.
 #[derive(Parser)]
@@ -28,12 +28,25 @@ enum Command {
     /// The hexagonal dependency rule: the core reaches no infrastructure, no adapter.
     #[command(subcommand)]
     Arch(ArchCommand),
+    /// The living documents: PRD, PLAN, experience contracts.
+    #[command(subcommand)]
+    Docs(DocsCommand),
 }
 
 #[derive(Subcommand)]
 enum ArchCommand {
     /// Resolve each declared core package with `cargo tree` and walk its dependencies.
     Rust,
+}
+
+#[derive(Subcommand)]
+enum DocsCommand {
+    /// Indexes and units agree, contracts are well-formed; budgets warn.
+    Check {
+        /// Promote budget warnings to failures.
+        #[arg(long)]
+        strict: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -66,6 +79,12 @@ fn main() -> ExitCode {
             adr_report(adr::retired(&cli.root, id.as_deref()))
         }
         Command::Arch(ArchCommand::Rust) => arch_rust(&cli.root),
+        Command::Docs(DocsCommand::Check { strict }) => {
+            let report = docs::check(&cli.root, strict);
+            eprint!("{}", report.stderr);
+            print!("{}", report.stdout);
+            ExitCode::from(report.code)
+        }
     }
 }
 

@@ -8,7 +8,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use std::fmt;
+
 use serde::Deserialize;
+use serde::de::{self, Deserializer, Unexpected, Visitor};
 
 /// The only format version this build reads.
 pub const VERSION: i64 = 1;
@@ -24,6 +27,8 @@ pub struct Config {
     pub adr: Adr,
     #[serde(default, rename = "module")]
     pub modules: Vec<Module>,
+    #[serde(default)]
+    pub docs: Docs,
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -182,6 +187,118 @@ pub struct Exception {
     pub from: String,
     pub to: String,
     pub reason: String,
+}
+
+/// The living documents `paula docs check` reads. Every budget is optional: an absent
+/// one takes the built-in default, and a declared one is reported as overridden.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Docs {
+    #[serde(default = "Docs::default_dir")]
+    pub dir: PathBuf,
+    /// Words; the fallback for a document that declares no index ceiling of its own.
+    pub index_ceiling: Option<Budget>,
+    #[serde(default)]
+    pub plan: DocBudgets,
+    #[serde(default)]
+    pub prd: DocBudgets,
+}
+
+impl Docs {
+    fn default_dir() -> PathBuf {
+        PathBuf::from("docs")
+    }
+}
+
+impl Default for Docs {
+    fn default() -> Self {
+        Self {
+            dir: Self::default_dir(),
+            index_ceiling: None,
+            plan: DocBudgets::default(),
+            prd: DocBudgets::default(),
+        }
+    }
+}
+
+/// One living document's budgets. Numbers only: the shape — units plus a compacted
+/// index — is doctrine, not configuration.
+#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct DocBudgets {
+    /// Words in the index.
+    pub index_ceiling: Option<Budget>,
+    /// Words in one unit.
+    pub unit_ceiling: Option<Budget>,
+    /// Lines past which a single-file document is told to split.
+    pub split_lines: Option<Budget>,
+    /// Units past which a single-file document is told to split.
+    pub split_at: Option<Budget>,
+}
+
+/// A ceiling: a positive integer, or `"none"` for no ceiling. Zero is refused, so a
+/// typo can never silently disable a budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Budget {
+    Ceiling(u64),
+    Unlimited,
+}
+
+impl Budget {
+    pub fn exceeded_by(self, count: usize) -> bool {
+        match self {
+            Self::Ceiling(ceiling) => u64::try_from(count).map_or(true, |n| n > ceiling),
+            Self::Unlimited => false,
+        }
+    }
+}
+
+impl fmt::Display for Budget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ceiling(n) => write!(f, "{n}"),
+            Self::Unlimited => f.write_str("none"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Budget {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(BudgetVisitor)
+    }
+}
+
+struct BudgetVisitor;
+
+impl Visitor<'_> for BudgetVisitor {
+    type Value = Budget;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a positive integer, or \"none\" for no ceiling")
+    }
+
+    fn visit_i64<E: de::Error>(self, v: i64) -> Result<Budget, E> {
+        match u64::try_from(v) {
+            Ok(n) if n > 0 => Ok(Budget::Ceiling(n)),
+            Ok(_) | Err(_) => Err(E::invalid_value(Unexpected::Signed(v), &self)),
+        }
+    }
+
+    fn visit_u64<E: de::Error>(self, v: u64) -> Result<Budget, E> {
+        if v > 0 {
+            Ok(Budget::Ceiling(v))
+        } else {
+            Err(E::invalid_value(Unexpected::Unsigned(v), &self))
+        }
+    }
+
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Budget, E> {
+        if v == "none" {
+            Ok(Budget::Unlimited)
+        } else {
+            Err(E::invalid_value(Unexpected::Str(v), &self))
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
