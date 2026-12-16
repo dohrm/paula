@@ -1,11 +1,10 @@
-# paula
+# Policy & Agent Unified Linting Architecture (paula)
 
 Deterministic architecture checks for a repository: decision records, living
 documents, hexagonal boundaries. A check either passes, finds a violation, or says it
 cannot answer — it never guesses.
 
-Named after Paula Myo, who never lets a lead go. The acronym is the joke:
-*Policy & Agent Unified Linting Architecture*.
+Named after Paula Myo, who never lets a lead go.
 
 ## Contract
 
