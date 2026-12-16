@@ -12,22 +12,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::{DocsError, Repo};
+use crate::config::ExperienceDefaults;
 use crate::support::markdown;
 use crate::support::paths::{normalize, parent};
-
-const REQUIRED_FIELDS: [&str; 5] = ["ID", "Actor", "Scope", "Status", "Visual policy"];
-const REQUIRED_SECTIONS: [&str; 6] = [
-    "Outcome",
-    "Flow",
-    "Invariants",
-    "Recovery",
-    "Freedom",
-    "Evidence",
-];
 
 pub(super) fn check(
     repo: &Repo<'_>,
     docs_dir: &Path,
+    required: &ExperienceDefaults,
     problems: &mut Vec<String>,
 ) -> Result<(), DocsError> {
     let dir = docs_dir.join("experience");
@@ -65,8 +57,8 @@ pub(super) fn check(
             ));
         }
         let text = markdown::without_code(&repo.read(file)?);
-        let specified = check_metadata(file, &text, &mut ids, problems);
-        check_body(repo, file, &text, specified, problems);
+        let specified = check_metadata(file, &text, required, &mut ids, problems);
+        check_body(repo, file, &text, specified, required, problems);
     }
     Ok(())
 }
@@ -121,6 +113,7 @@ fn contract_files(repo: &Repo<'_>, dir: &Path) -> Result<Vec<PathBuf>, DocsError
 fn check_metadata(
     file: &Path,
     text: &str,
+    required: &ExperienceDefaults,
     ids: &mut HashMap<String, PathBuf>,
     problems: &mut Vec<String>,
 ) -> bool {
@@ -133,7 +126,7 @@ fn check_metadata(
         }
     }
     let field = |key: &str| fields.get(key).copied().filter(|v| !v.is_empty());
-    for key in REQUIRED_FIELDS {
+    for key in &required.required_fields {
         if field(key).is_none() {
             problems.push(format!("{file_name}: missing {key}."));
         }
@@ -175,9 +168,10 @@ fn check_body(
     file: &Path,
     text: &str,
     specified: bool,
+    required: &ExperienceDefaults,
     problems: &mut Vec<String>,
 ) {
-    for heading in REQUIRED_SECTIONS {
+    for heading in &required.required_sections {
         if markdown::section(text, heading).is_empty() {
             problems.push(format!(
                 "{}: missing or empty {heading} section.",

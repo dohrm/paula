@@ -52,7 +52,9 @@ plan = { unit-ceiling = 600, split-lines = 400, split-at = 6 }
 prd = { index-ceiling = 1500 }    # a budget is a positive integer, or "none"
 ```
 
-A declared budget is reported as overridden in the check's output.
+A declared budget is reported as overridden in the check's output. Every default —
+dirs, budgets, ADR statuses, forbidden crates — lives in
+[`src/config/defaults.toml`](src/config/defaults.toml), embedded in the binary.
 
 ## Commands
 
@@ -67,7 +69,8 @@ A declared budget is reported as overridden in the check's output.
 `paula arch rust` resolves each `core` package of a `lang = "rust"` module with a
 `[module.hexagonal]` table alone (`cargo tree -p`, run in the module `path`), every
 feature on except `wire-features`, over normal and build edges (dev-dependencies are
-out), and fails when it reaches a forbidden crate (built-in list plus
+out), and fails when it reaches a forbidden crate (the built-in list in
+[`src/config/defaults.toml`](src/config/defaults.toml), each with its reason, plus
 `forbid.extend`) or a non-core workspace member. An `exception` tolerates one
 `from` core package → `to` forbidden crate edge and is printed with its reason; an
 exception that matches nothing fails, so a hole never outlives its cause. No such

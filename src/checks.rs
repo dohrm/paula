@@ -11,9 +11,13 @@ pub mod arch;
 pub mod config;
 pub mod docs;
 
-/// `Some` when `--root` names no directory. Read as an empty repository, a missing
+/// `Some` when no check can answer: the built-in defaults do not parse (a broken
+/// build), or `--root` names no directory — read as an empty repository, a missing
 /// root would let a check report clean having checked nothing.
-pub fn missing_root(root: &Path) -> Option<Report> {
+pub fn preflight(root: &Path) -> Option<Report> {
+    if let Err(e) = crate::config::builtin() {
+        return Some(Report::stopped(exit::CANNOT_ANSWER, e));
+    }
     (!root.is_dir()).then(|| {
         Report::stopped(
             exit::CANNOT_ANSWER,

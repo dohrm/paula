@@ -1,0 +1,118 @@
+# Built-in defaults: what applies when `paula.toml` says nothing. Embedded in the
+# binary (`include_str!`) and parsed once at startup; a unit test proves it parses.
+# Data only — patterns, advice and messages stay in code.
+# Every entry that bans or exempts something carries its reason.
+
+[adr]
+# Where the decision records live.
+dir = "docs/adr"
+# Words per record before the budget warns: one decision, one screen.
+unit-ceiling = 600
+# Words that qualify `ADR-NNNN` as another repository's record (`shared ADR-0042`).
+# `adr.external-prefixes` in paula.toml replaces this list.
+external-prefixes = ["shared", "enterprise"]
+# The lifecycle: the first word of a record's `- **Status**:` line.
+statuses = ["Proposed", "Accepted", "Rejected", "Superseded", "Deprecated"]
+# A second-level heading is canonical when it contains one of these (lowercase:
+# headings are compared lowercased).
+section-keywords = ["context", "decision", "consequence", "alternative", "implement"]
+
+# Never scanned for dangling references, whatever paula.toml says.
+[[adr.never-scanned]]
+path = ".work"
+reason = "agent work files quote records of their own day"
+
+[[adr.never-scanned]]
+path = ".claude"
+reason = "installed agent assets: a copied skill's template record is not a reference"
+
+[[adr.never-scanned]]
+path = ".agents"
+reason = "installed agent assets: a copied skill's template record is not a reference"
+
+[[adr.never-scanned]]
+path = ".cursor"
+reason = "installed agent assets: a copied skill's template record is not a reference"
+
+[[adr.never-scanned]]
+path = ".dev"
+reason = "installed kit and overrides, copied from another repository"
+
+[docs]
+# Where the living documents live.
+dir = "docs"
+# Budgets, in words unless named otherwise. Targets come from claude-rules
+# `rules/product/documents.md`; ceilings are 1.5x the target, so a gate fires on a
+# real overshoot and not on a well-written unit.
+index-ceiling = 500 # "one screen", generously
+
+[docs.plan]
+unit-ceiling = 600
+split-lines = 400
+split-at = 6
+
+[docs.prd]
+unit-ceiling = 750
+split-lines = 400
+split-at = 8
+
+[docs.experience]
+# Metadata every contract carries before its first section.
+required-fields = ["ID", "Actor", "Scope", "Status", "Visual policy"]
+# Behavior sections every contract fills.
+required-sections = ["Outcome", "Flow", "Invariants", "Recovery", "Freedom", "Evidence"]
+
+# Infrastructure the core never reaches. Each is a decision the adapter owns, and
+# swapping it must not recompile — or rewrite — the domain. `forbid.extend` in
+# paula.toml adds to this list; it never removes from it.
+[[rust.forbidden]]
+crate = "serde_json"
+reason = "a wire format: serialization to JSON belongs to an adapter"
+
+[[rust.forbidden]]
+crate = "bson"
+reason = "a wire format: serialization to BSON belongs to an adapter"
+
+[[rust.forbidden]]
+crate = "quick-xml"
+reason = "a wire format: serialization to XML belongs to an adapter"
+
+[[rust.forbidden]]
+crate = "mongodb"
+reason = "a database driver"
+
+[[rust.forbidden]]
+crate = "sqlx"
+reason = "a database driver"
+
+[[rust.forbidden]]
+crate = "diesel"
+reason = "a database driver"
+
+[[rust.forbidden]]
+crate = "axum"
+reason = "a web framework"
+
+[[rust.forbidden]]
+crate = "actix-web"
+reason = "a web framework"
+
+[[rust.forbidden]]
+crate = "rocket"
+reason = "a web framework"
+
+[[rust.forbidden]]
+crate = "reqwest"
+reason = "an HTTP client"
+
+[[rust.forbidden]]
+crate = "hyper"
+reason = "an HTTP implementation"
+
+[[rust.forbidden]]
+crate = "jsonwebtoken"
+reason = "an auth implementation"
+
+[[rust.forbidden]]
+crate = "openidconnect"
+reason = "an auth implementation"

@@ -11,8 +11,7 @@ use cli::{Cli, Command};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let report =
-        checks::missing_root(&cli.root).unwrap_or_else(|| dispatch(&cli.root, &cli.command));
+    let report = checks::preflight(&cli.root).unwrap_or_else(|| dispatch(&cli.root, &cli.command));
     print!("{}", report.out);
     eprint!("{}", report.err);
     ExitCode::from(report.exit)

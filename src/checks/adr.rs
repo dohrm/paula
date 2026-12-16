@@ -26,7 +26,7 @@ use std::sync::LazyLock;
 use clap::Subcommand;
 use regex::Regex;
 
-use crate::config::{self, Adr, ConfigError, UnitCeiling};
+use crate::config::{self, Adr, AdrDefaults, ConfigError, UnitCeiling};
 use crate::report::{Report, exit};
 use crate::support::git::{self, GitError};
 use crate::support::{markdown, paths};
@@ -56,23 +56,6 @@ pub fn run(root: &Path, command: &Command) -> Report {
     };
     result.unwrap_or_else(|e| Report::stopped(e.exit_code(), e))
 }
-
-const KNOWN_STATUSES: [&str; 5] = [
-    "Proposed",
-    "Accepted",
-    "Rejected",
-    "Superseded",
-    "Deprecated",
-];
-
-/// A heading is canonical when it names one of these. Anything else is an overflow valve.
-const SECTION_KEYWORDS: [&str; 5] = [
-    "context",
-    "decision",
-    "consequence",
-    "alternative",
-    "implement",
-];
 
 static STATUS_LINE: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?m)^-\s*\*\*Status\*\*:\s*(\S+)"));
@@ -126,6 +109,8 @@ impl AdrError {
 struct Corpus {
     root: PathBuf,
     settings: Adr,
+    /// The built-in lists and budget `paula.toml` does not override.
+    builtin: &'static AdrDefaults,
     /// The dir as `paula.toml` spells it, for messages.
     shown: String,
     /// The dir from the process working directory, for the filesystem.
@@ -137,6 +122,7 @@ impl Corpus {
         let settings = config::load(root)?.map(|c| c.adr).unwrap_or_default();
         Ok(Self {
             root: root.to_path_buf(),
+            builtin: &config::builtin()?.adr,
             shown: slashed(&settings.dir),
             path: root.join(&settings.dir),
             settings,
@@ -171,10 +157,13 @@ impl Corpus {
     }
 
     fn ceiling(&self) -> Option<u32> {
-        match self.settings.unit_ceiling {
-            None => Some(Adr::DEFAULT_UNIT_CEILING),
-            Some(UnitCeiling::Words(n)) => Some(n),
-            Some(UnitCeiling::Unlimited) => None,
+        match self
+            .settings
+            .unit_ceiling
+            .unwrap_or(self.builtin.unit_ceiling)
+        {
+            UnitCeiling::Words(n) => Some(n),
+            UnitCeiling::Unlimited => None,
         }
     }
 
@@ -334,7 +323,7 @@ fn read_record(corpus: &Corpus, name: &str, has_head: bool) -> Result<Record, Ad
     Ok(Record {
         words,
         oversized: corpus.ceiling().is_some_and(|c| words > c as usize),
-        invented: odd_sections(&text),
+        invented: odd_sections(&text, &corpus.builtin.section_keywords),
         problem: status_problem(corpus, &shown, &text, has_head)?,
     })
 }
@@ -349,10 +338,11 @@ fn status_problem(
     let Some(status) = status_of(text) else {
         return Ok(Some(format!("{shown}: no '- **Status**:' line.")));
     };
-    if !KNOWN_STATUSES.contains(&status) {
+    let known = &corpus.builtin.statuses;
+    if !known.iter().any(|k| k == status) {
         return Ok(Some(format!(
             "{shown}: unknown status '{status}' — expected one of {}.",
-            KNOWN_STATUSES.join(", ")
+            known.join(", ")
         )));
     }
     // Anything an agent is allowed to write needs no further proof.
@@ -388,13 +378,13 @@ fn status_of(text: &str) -> Option<&str> {
 }
 
 /// Second-level headings that name none of the canonical sections.
-fn odd_sections(text: &str) -> Vec<String> {
+fn odd_sections(text: &str, keywords: &[String]) -> Vec<String> {
     HEADING
         .find_iter(text)
         .map(|m| m.as_str().trim_start_matches('#').trim().to_owned())
         .filter(|h| {
             let lower = h.to_lowercase();
-            !SECTION_KEYWORDS.iter().any(|k| lower.contains(k))
+            !keywords.iter().any(|k| lower.contains(k.as_str()))
         })
         .collect()
 }

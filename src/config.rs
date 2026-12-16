@@ -4,10 +4,15 @@
 //! guess. Parsing is strict (unknown keys fail) so a typo can never turn a check
 //! into a silent no-op.
 
+mod defaults;
 mod load;
 mod schema;
 
-pub use load::{ConfigError, FILE_NAME, VERSION, load, parse};
+pub use defaults::{
+    AdrDefaults, Defaults, DefaultsError, DocDefaults, DocsDefaults, ExperienceDefaults, Forbidden,
+    NeverScanned, RustDefaults,
+};
+pub use load::{ConfigError, FILE_NAME, VERSION, builtin, load, parse};
 pub use schema::*;
 
 #[cfg(test)]

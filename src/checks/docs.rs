@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 
-use crate::config::{self, Budget, ConfigError, DocBudgets, Docs};
+use crate::config::{self, Budget, ConfigError, DocBudgets, DocDefaults, Docs, DocsDefaults};
 use crate::report::{Report, exit};
 use crate::support::markdown;
 use crate::support::paths::{normalize, parent};
@@ -64,6 +64,7 @@ pub fn run(root: &Path, command: &Command) -> Report {
 /// Runs the check on the repository at `root`.
 fn check(root: &Path, strict: bool) -> Result<Report, DocsError> {
     let docs = config::load(root)?.map(|c| c.docs).unwrap_or_default();
+    let builtin = &config::builtin()?.docs;
     let repo = Repo { root };
     // A repository with no docs is not a failing one: the gate can be wired before the
     // first document exists.
@@ -77,10 +78,10 @@ fn check(root: &Path, strict: bool) -> Result<Report, DocsError> {
     }
     let dir = normalize(&docs.dir);
     let mut found = Findings::default();
-    for doc in living(&docs) {
+    for doc in living(&docs, builtin) {
         check_living(&repo, &dir, &doc, &mut found)?;
     }
-    experience::check(&repo, &dir, &mut found.problems)?;
+    experience::check(&repo, &dir, &builtin.experience, &mut found.problems)?;
     check_continued(&repo, &dir, &mut found.warnings)?;
     Ok(render(&docs, &found, strict))
 }
@@ -204,10 +205,7 @@ impl Kind {
 }
 
 // ------------------------------------------------------------------- budgets
-// Targets come from claude-rules `rules/product/documents.md`; ceilings are 1.5× the
-// target, so a gate fires on a real overshoot and not on a well-written unit.
-
-const INDEX_CEILING: u64 = 500; // words — "one screen", generously
+// The defaults live in `config/defaults.toml`; `paula.toml` overrides them per key.
 
 #[derive(Debug, Clone, Copy)]
 struct Budgets {
@@ -228,33 +226,32 @@ struct Living {
     budgets: Budgets,
 }
 
-fn living(docs: &Docs) -> [Living; 2] {
-    let global = docs.index_ceiling.unwrap_or(Budget::Ceiling(INDEX_CEILING));
+fn living(docs: &Docs, builtin: &DocsDefaults) -> [Living; 2] {
+    let global = docs.index_ceiling.unwrap_or(builtin.index_ceiling);
     [
         Living {
             index: "PLAN.md",
             units: "plan",
             counts_phases: true,
-            budgets: budgets(global, &docs.plan, [600, 400, 6]),
+            budgets: budgets(global, &docs.plan, builtin.plan),
         },
         Living {
             index: "PRD.md",
             units: "prd",
             counts_phases: false,
-            budgets: budgets(global, &docs.prd, [750, 400, 8]),
+            budgets: budgets(global, &docs.prd, builtin.prd),
         },
     ]
 }
 
-/// `defaults`: unit ceiling, split lines, split units. An index ceiling is per document
-/// and falls back to the global one.
-fn budgets(global: Budget, declared: &DocBudgets, defaults: [u64; 3]) -> Budgets {
-    let [unit, lines, at] = defaults;
+/// Each declared budget, else its default. An index ceiling is per document and falls
+/// back to the global one.
+fn budgets(global: Budget, declared: &DocBudgets, builtin: DocDefaults) -> Budgets {
     Budgets {
         index_ceiling: declared.index_ceiling.unwrap_or(global),
-        unit_ceiling: declared.unit_ceiling.unwrap_or(Budget::Ceiling(unit)),
-        split_lines: declared.split_lines.unwrap_or(Budget::Ceiling(lines)),
-        split_at: declared.split_at.unwrap_or(Budget::Ceiling(at)),
+        unit_ceiling: declared.unit_ceiling.unwrap_or(builtin.unit_ceiling),
+        split_lines: declared.split_lines.unwrap_or(builtin.split_lines),
+        split_at: declared.split_at.unwrap_or(builtin.split_at),
     }
 }
 

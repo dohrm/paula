@@ -162,6 +162,8 @@ fn fails_on_a_forbidden_crate_behind_an_optional_renamed_dependency() {
         &err,
         "domain reaches sqlx, an infrastructure crate: domain → sqlx",
     );
+    // The built-in list says why each crate is forbidden.
+    assert_contains(&err, "domain → sqlx (a database driver)\n");
     // Transitive: the wrapper is not forbidden, what it pulls in is.
     repo.domain_deps(
         "store = { package = \"orm\", path = \"../vendor/orm\", optional = true }\n",
@@ -298,6 +300,7 @@ fn forbid_extend_adds_to_the_built_in_list() {
         &err,
         "domain reaches lib, an infrastructure crate: domain → lib",
     );
+    assert_contains(&err, "domain → lib (forbid.extend in paula.toml)\n");
     // It extends, never replaces: the built-in sqlx is still caught.
     repo.domain_deps(
         "store = { package = \"orm\", path = \"../vendor/orm\" }\n",

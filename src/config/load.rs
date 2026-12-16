@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use super::defaults::{self, Defaults, DefaultsError};
 use super::schema::{Adr, Config, normalize_prefix};
 use crate::report::exit;
 
@@ -16,6 +17,8 @@ pub const FILE_NAME: &str = "paula.toml";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
+    #[error(transparent)]
+    Defaults(#[from] DefaultsError),
     #[error("{path}: cannot read: {source}")]
     Read { path: PathBuf, source: io::Error },
     #[error("{path}: {source}")]
@@ -49,7 +52,7 @@ impl ConfigError {
     /// cannot be read leaves the command unable to answer.
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Read { .. } => exit::CANNOT_ANSWER,
+            Self::Defaults(_) | Self::Read { .. } => exit::CANNOT_ANSWER,
             Self::Syntax { .. }
             | Self::MissingVersion { .. }
             | Self::UnsupportedVersion { .. }
@@ -63,6 +66,8 @@ impl ConfigError {
 
 /// Loads `paula.toml` from `root`. `Ok(None)`: no file, conventions apply.
 pub fn load(root: &Path) -> Result<Option<Config>, ConfigError> {
+    // Checked even without a file: the caller then applies the defaults.
+    builtin()?;
     let path = root.join(FILE_NAME);
     match fs::read_to_string(&path) {
         Ok(text) => parse(&text, &path).map(Some),
@@ -73,6 +78,7 @@ pub fn load(root: &Path) -> Result<Option<Config>, ConfigError> {
 
 /// Parses and validates a declaration. `path` only labels the errors.
 pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
+    builtin()?;
     let syntax = |source| ConfigError::Syntax {
         path: path.to_path_buf(),
         source,
@@ -145,4 +151,9 @@ fn validate_adr(adr: &Adr, path: &Path) -> Result<(), ConfigError> {
         }),
         None => Ok(()),
     }
+}
+
+/// The built-in defaults, or why this build cannot read them.
+pub fn builtin() -> Result<&'static Defaults, ConfigError> {
+    Ok(defaults::embedded()?)
 }

@@ -27,8 +27,12 @@ real invariant keeps `#[allow(..., reason = "...")]`).
   `run(root, &Command) -> Report`. A new command is a module there, a variant in
   `src/cli.rs` and one arm in `main`'s match — no trait, no registry.
 - `src/report.rs`: the `Report` every check returns, and the exit codes.
-- `src/config/`: `paula.toml` (schema, load). `src/support/`: what checks share
-  (Markdown, paths, the git and process subprocess wrappers).
+- `src/config/`: `paula.toml` (schema, load) and `defaults.toml`, the built-in
+  defaults — dirs, budgets, ADR statuses and sections, never-scanned paths, forbidden
+  crates. Data goes there (every ban or exemption with its `reason`), embedded with
+  `include_str!` and typed in `defaults.rs`; patterns, advice and messages stay in code.
+- `src/support/`: what checks share (Markdown, paths, the git and process subprocess
+  wrappers).
 
 ## Test layout
 

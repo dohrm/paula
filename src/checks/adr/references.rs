@@ -27,8 +27,6 @@ static SIBLING_LINK: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"\]\((?:\./)?([0-9]{4}-[A-Za-z0-9_.-]*\.md)(?-u:\b)"));
 /// What `git grep -E` selects: a line that can hold any of the three forms above.
 const REFERENCE_LINE: &str = r"ADR-[0-9]{4}|adr/[0-9]{4}-|\]\((\./)?[0-9]{4}-";
-/// Installed copies of agent assets: a copied skill's template record is not a reference.
-const NEVER_SCANNED: [&str; 5] = [".work", ".claude", ".agents", ".cursor", ".dev"];
 const SHOWN: usize = 50;
 const WHAT: &str = "the reference scan";
 
@@ -230,7 +228,12 @@ fn unscanned_prefixes(
         &[0],
         WHAT,
     )?;
-    let mut prefixes: Vec<String> = NEVER_SCANNED.map(str::to_owned).to_vec();
+    let mut prefixes: Vec<String> = corpus
+        .builtin
+        .never_scanned
+        .iter()
+        .map(|n| n.path.clone())
+        .collect();
     for file in listed.split('\0') {
         // A directory holding its own docs/adr/ is a vendored corpus with its own numbering.
         let Some((owner, _)) = file.split_once("/docs/adr/") else {

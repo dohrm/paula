@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde::de::{self, Deserializer, Unexpected, Visitor};
 
+use super::defaults;
+
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Config {
@@ -23,7 +25,7 @@ pub struct Config {
 pub struct Adr {
     #[serde(default = "Adr::default_dir")]
     pub dir: PathBuf,
-    /// Words per record before the budget warns. Absent: [`Adr::DEFAULT_UNIT_CEILING`].
+    /// Words per record before the budget warns. Absent: the built-in default.
     #[serde(default)]
     pub unit_ceiling: Option<UnitCeiling>,
     /// Words that qualify `ADR-NNNN` as another repository's record (`shared ADR-0042`).
@@ -35,16 +37,20 @@ pub struct Adr {
     pub reference_exclude: Vec<String>,
 }
 
+// The serde defaults below read the embedded defaults. `load` and `parse` refuse a
+// broken defaults file before any of them runs, so their empty fallback is never what
+// a check sees.
 impl Adr {
-    /// One decision, one screen.
-    pub const DEFAULT_UNIT_CEILING: u32 = 600;
-
     fn default_dir() -> PathBuf {
-        PathBuf::from("docs/adr")
+        defaults::embedded()
+            .map(|d| d.adr.dir.clone())
+            .unwrap_or_default()
     }
 
     fn default_external_prefixes() -> Vec<String> {
-        vec!["shared".to_owned(), "enterprise".to_owned()]
+        defaults::embedded()
+            .map(|d| d.adr.external_prefixes.clone())
+            .unwrap_or_default()
     }
 
     /// The `reference-exclude` entries as git pathspecs. Entries that fail
@@ -193,7 +199,9 @@ pub struct Docs {
 
 impl Docs {
     fn default_dir() -> PathBuf {
-        PathBuf::from("docs")
+        defaults::embedded()
+            .map(|d| d.docs.dir.clone())
+            .unwrap_or_default()
     }
 }
 

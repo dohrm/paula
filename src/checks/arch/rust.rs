@@ -19,28 +19,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::config::{self, ConfigError, Exception, Hexagonal, Lang, Module};
+use crate::config::{self, ConfigError, Exception, Forbidden, Hexagonal, Lang, Module};
 use crate::report::{Report, exit};
 use crate::support::process;
-
-/// Infrastructure the core never reaches: format-specific serialization, database
-/// drivers, web frameworks, HTTP clients, auth implementations. Each is a decision the
-/// adapter owns, and swapping it must not recompile — or rewrite — the domain.
-pub const FORBIDDEN: [&str; 13] = [
-    "serde_json",
-    "bson",
-    "quick-xml",
-    "mongodb",
-    "sqlx",
-    "diesel",
-    "axum",
-    "actix-web",
-    "rocket",
-    "reqwest",
-    "hyper",
-    "jsonwebtoken",
-    "openidconnect",
-];
 
 const PREFIX: &str = "arch rust";
 
@@ -136,6 +117,8 @@ pub struct ModuleReport {
     pub tolerated: Vec<(Hit, String)>,
     /// Exceptions that matched no reached crate.
     pub stale: Vec<Exception>,
+    /// Why each forbidden crate is forbidden, for the violation lines.
+    pub reasons: BTreeMap<String, String>,
 }
 
 /// `paula arch rust`: stdout carries verdicts and tolerated edges, stderr violations.
@@ -168,19 +151,7 @@ fn render_module(m: &ModuleReport, out: &mut String, err: &mut String) {
         );
     }
     if !m.violations.is_empty() {
-        let _ = writeln!(
-            err,
-            "{PREFIX}: {module}: the core depends on what it must not (dependencies point \
-             inward, so the domain survives a change of database, framework or transport):"
-        );
-        for hit in &m.violations {
-            let why = match hit.kind {
-                Kind::Infrastructure => "an infrastructure crate",
-                Kind::Adapter => "a non-core workspace member (an adapter)",
-            };
-            let path = hit.path.join(" → ");
-            let _ = writeln!(err, "  - {} reaches {}, {why}: {path}", hit.core, hit.dep);
-        }
+        render_violations(m, err);
     }
     for e in &m.stale {
         let _ = writeln!(
@@ -206,18 +177,45 @@ fn render_module(m: &ModuleReport, out: &mut String, err: &mut String) {
     }
 }
 
+/// The violation block: one line per forbidden crate or adapter reached, with why.
+fn render_violations(m: &ModuleReport, err: &mut String) {
+    let module = m.path.display();
+    let _ = writeln!(
+        err,
+        "{PREFIX}: {module}: the core depends on what it must not (dependencies point \
+         inward, so the domain survives a change of database, framework or transport):"
+    );
+    for hit in &m.violations {
+        let why = match hit.kind {
+            Kind::Infrastructure => "an infrastructure crate",
+            Kind::Adapter => "a non-core workspace member (an adapter)",
+        };
+        let path = hit.path.join(" → ");
+        let because = match (hit.kind, m.reasons.get(&hit.dep)) {
+            (Kind::Infrastructure, Some(reason)) => format!(" ({reason})"),
+            (Kind::Infrastructure, None) | (Kind::Adapter, _) => String::new(),
+        };
+        let _ = writeln!(
+            err,
+            "  - {} reaches {}, {why}: {path}{because}",
+            hit.core, hit.dep
+        );
+    }
+}
+
 /// Checks every Rust module of `root/paula.toml` that declares a hexagonal core.
 fn check(root: &Path) -> Result<Vec<ModuleReport>, ArchError> {
     let no_declaration = || ArchError::NoDeclaration {
         root: root.to_path_buf(),
     };
     let config = config::load(root)?.ok_or_else(no_declaration)?;
+    let builtin = &config::builtin()?.rust.forbidden;
     let mut modules = Vec::new();
     for module in &config.modules {
         match module.lang {
             Lang::Rust => {
                 if let Some(hex) = &module.hexagonal {
-                    modules.push(check_module(root, module, hex)?);
+                    modules.push(check_module(root, module, hex, builtin)?);
                 }
             }
         }
@@ -228,7 +226,12 @@ fn check(root: &Path) -> Result<Vec<ModuleReport>, ArchError> {
     Ok(modules)
 }
 
-fn check_module(root: &Path, module: &Module, hex: &Hexagonal) -> Result<ModuleReport, ArchError> {
+fn check_module(
+    root: &Path,
+    module: &Module,
+    hex: &Hexagonal,
+    builtin: &[Forbidden],
+) -> Result<ModuleReport, ArchError> {
     let dir = root.join(&module.path);
     let members = members(&dir)?;
     let unknown: Vec<String> = hex
@@ -263,11 +266,8 @@ fn check_module(root: &Path, module: &Module, hex: &Hexagonal) -> Result<ModuleR
             names: stray,
         });
     }
-    let forbidden: BTreeSet<&str> = FORBIDDEN
-        .iter()
-        .copied()
-        .chain(hex.forbid.extend.iter().map(String::as_str))
-        .collect();
+    let reasons = forbidden(builtin, hex);
+    let forbidden: BTreeSet<&str> = reasons.keys().map(String::as_str).collect();
     let mut hits = Vec::new();
     for (name, table) in &tables {
         let features = enabled_features(table, &hex.wire_features);
@@ -275,11 +275,31 @@ fn check_module(root: &Path, module: &Module, hex: &Hexagonal) -> Result<ModuleR
         rooted_at(&dir, name, &tree)?;
         hits.extend(walk(name, &tree, &members, &hex.core, &forbidden));
     }
-    Ok(sort_hits(module, hex, hits))
+    Ok(sort_hits(module, hex, hits, reasons))
+}
+
+/// The built-in forbidden crates, then the module's `forbid.extend`, each with why. An
+/// extension never replaces a built-in reason.
+fn forbidden(builtin: &[Forbidden], hex: &Hexagonal) -> BTreeMap<String, String> {
+    let mut reasons: BTreeMap<String, String> = builtin
+        .iter()
+        .map(|f| (f.krate.clone(), f.reason.clone()))
+        .collect();
+    for name in &hex.forbid.extend {
+        reasons
+            .entry(name.clone())
+            .or_insert_with(|| format!("forbid.extend in {}", config::FILE_NAME));
+    }
+    reasons
 }
 
 /// Splits hits into violations and tolerated edges; unused exceptions are stale.
-fn sort_hits(module: &Module, hex: &Hexagonal, hits: Vec<Hit>) -> ModuleReport {
+fn sort_hits(
+    module: &Module,
+    hex: &Hexagonal,
+    hits: Vec<Hit>,
+    reasons: BTreeMap<String, String>,
+) -> ModuleReport {
     let mut used = vec![false; hex.exceptions.len()];
     let mut violations = Vec::new();
     let mut tolerated = Vec::new();
@@ -319,6 +339,7 @@ fn sort_hits(module: &Module, hex: &Hexagonal, hits: Vec<Hit>) -> ModuleReport {
         violations,
         tolerated,
         stale,
+        reasons,
     }
 }
 
