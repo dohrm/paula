@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use paula::config::{self, ConfigError};
-use paula::exit;
+use paula::{arch, exit};
 
 /// Deterministic architecture checks: ADRs, living docs, hexagonal boundaries.
 #[derive(Parser)]
@@ -21,6 +21,15 @@ enum Command {
     /// The `paula.toml` declaration itself.
     #[command(subcommand)]
     Config(ConfigCommand),
+    /// The hexagonal dependency rule: the core reaches no infrastructure, no adapter.
+    #[command(subcommand)]
+    Arch(ArchCommand),
+}
+
+#[derive(Subcommand)]
+enum ArchCommand {
+    /// Resolve each declared core package with `cargo tree` and walk its dependencies.
+    Rust,
 }
 
 #[derive(Subcommand)]
@@ -33,6 +42,22 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Config(ConfigCommand::Check) => config_check(&cli.root),
+        Command::Arch(ArchCommand::Rust) => arch_rust(&cli.root),
+    }
+}
+
+fn arch_rust(root: &Path) -> ExitCode {
+    match arch::rust::check(root) {
+        Ok(report) => {
+            let (out, err) = report.render();
+            print!("{out}");
+            eprint!("{err}");
+            ExitCode::from(report.exit_code())
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(e.exit_code())
+        }
     }
 }
 

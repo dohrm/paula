@@ -9,6 +9,7 @@ check: lint secret-scan
 # paula checks paula: every ported check runs on this repository.
 self:
     cargo run -q -- config check
+    cargo run -q -- arch rust
 
 # ADR-0002: refuse a tracked env file by name, then scan the history with gitleaks.
 secret-scan:

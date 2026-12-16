@@ -1,0 +1,532 @@
+//! `paula arch rust`: the core packages of each Rust module declared hexagonal in
+//! `paula.toml` reach no infrastructure crate and no adapter member.
+//!
+//! Each core member is resolved ALONE (`cargo tree -p <member>`): one workspace-wide
+//! graph unifies features, so an adapter enabling `lib/db` would show `sqlx` under a
+//! clean core. Every feature of the member is on except the declared wire ones, so an
+//! optional dependency counts, while a derive that plugs on the data model
+//! (`utoipa::ToSchema`) may stay behind its wire feature. `{p}` names PACKAGES, so
+//! `db = { package = "sqlx" }` is still sqlx. The walk is transitive over normal and
+//! build edges on every target; dev-dependencies are out, so a core test may drive an
+//! adapter.
+//!
+//! `cargo tree` text is read rather than `cargo metadata` JSON: a JSON parser is
+//! `serde_json`, which paula forbids in its own core.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::config::{self, ConfigError, Exception, Hexagonal, Lang, Module};
+use crate::exit;
+
+/// Infrastructure the core never reaches: format-specific serialization, database
+/// drivers, web frameworks, HTTP clients, auth implementations. Each is a decision the
+/// adapter owns, and swapping it must not recompile — or rewrite — the domain.
+pub const FORBIDDEN: [&str; 13] = [
+    "serde_json",
+    "bson",
+    "quick-xml",
+    "mongodb",
+    "sqlx",
+    "diesel",
+    "axum",
+    "actix-web",
+    "rocket",
+    "reqwest",
+    "hyper",
+    "jsonwebtoken",
+    "openidconnect",
+];
+
+const PREFIX: &str = "arch rust";
+
+#[derive(Debug, thiserror::Error)]
+pub enum ArchError {
+    #[error("{PREFIX}: {0}")]
+    Config(#[from] ConfigError),
+    #[error(
+        "{PREFIX}: no core declared — the check would pass having checked nothing; \
+         declare it in {}:\n\n    [[module]]\n    path = \"<cargo workspace dir>\"\n    \
+         lang = \"rust\"\n\n    [module.hexagonal]\n    core = [\"<member>\"]\n",
+        .root.join(config::FILE_NAME).display()
+    )]
+    NoDeclaration { root: PathBuf },
+    #[error("{PREFIX}: `cargo {command}` failed in {}:\n{detail}", .dir.display())]
+    Cargo {
+        dir: PathBuf,
+        command: String,
+        detail: String,
+    },
+    #[error("{PREFIX}: {}: cannot read: {source}", .path.display())]
+    ReadManifest { path: PathBuf, source: io::Error },
+    #[error("{PREFIX}: {}: {source}", .path.display())]
+    ParseManifest {
+        path: PathBuf,
+        source: toml::de::Error,
+    },
+    #[error(
+        "{PREFIX}: {}: core names {}, not a workspace member (members: {})",
+        .module.display(), .names.join(", "), .members.join(", ")
+    )]
+    UnknownCore {
+        module: PathBuf,
+        names: Vec<String>,
+        members: Vec<String>,
+    },
+    #[error(
+        "{PREFIX}: {}: wire-features names {}, a feature of no core member",
+        .module.display(), .names.join(", ")
+    )]
+    StrayWire { module: PathBuf, names: Vec<String> },
+}
+
+impl ArchError {
+    /// A declaration to fix is a violation; a tool or file that cannot be read is not.
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            Self::Config(ConfigError::Read { .. })
+            | Self::Cargo { .. }
+            | Self::ReadManifest { .. }
+            | Self::ParseManifest { .. } => exit::CANNOT_ANSWER,
+            Self::Config(_)
+            | Self::NoDeclaration { .. }
+            | Self::UnknownCore { .. }
+            | Self::StrayWire { .. } => exit::VIOLATION,
+        }
+    }
+}
+
+/// Why a core package must not reach a crate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Infrastructure,
+    Adapter,
+}
+
+/// A forbidden crate or adapter member reached from a core package, with its path.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub core: String,
+    pub dep: String,
+    pub kind: Kind,
+    pub path: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct ModuleReport {
+    pub path: PathBuf,
+    pub core: Vec<String>,
+    pub wire: Vec<String>,
+    pub violations: Vec<Hit>,
+    /// Forbidden edges a declared exception tolerates, with its reason.
+    pub tolerated: Vec<(Hit, String)>,
+    /// Exceptions that matched no reached crate.
+    pub stale: Vec<Exception>,
+}
+
+#[derive(Debug)]
+pub struct Report {
+    pub modules: Vec<ModuleReport>,
+}
+
+impl Report {
+    pub fn exit_code(&self) -> u8 {
+        let failed = self
+            .modules
+            .iter()
+            .any(|m| !m.violations.is_empty() || !m.stale.is_empty());
+        if failed { exit::VIOLATION } else { exit::CLEAN }
+    }
+
+    /// The text for stdout (verdicts, tolerated edges) and for stderr (violations).
+    pub fn render(&self) -> (String, String) {
+        let mut out = String::new();
+        let mut err = String::new();
+        for m in &self.modules {
+            render_module(m, &mut out, &mut err);
+        }
+        (out, err)
+    }
+}
+
+fn render_module(m: &ModuleReport, out: &mut String, err: &mut String) {
+    let module = m.path.display();
+    for (hit, reason) in &m.tolerated {
+        let _ = writeln!(
+            out,
+            "{PREFIX}: {module}: tolerated: {} reaches {}: {} (reason: {reason})",
+            hit.core,
+            hit.dep,
+            hit.path.join(" → ")
+        );
+    }
+    if !m.violations.is_empty() {
+        let _ = writeln!(
+            err,
+            "{PREFIX}: {module}: the core depends on what it must not (dependencies point \
+             inward, so the domain survives a change of database, framework or transport):"
+        );
+        for hit in &m.violations {
+            let why = match hit.kind {
+                Kind::Infrastructure => "an infrastructure crate",
+                Kind::Adapter => "a non-core workspace member (an adapter)",
+            };
+            let path = hit.path.join(" → ");
+            let _ = writeln!(err, "  - {} reaches {}, {why}: {path}", hit.core, hit.dep);
+        }
+    }
+    for e in &m.stale {
+        let _ = writeln!(
+            err,
+            "{PREFIX}: {module}: stale exception {} -> {}: no core package reaches that \
+             forbidden crate; remove it from {}",
+            e.from,
+            e.to,
+            config::FILE_NAME
+        );
+    }
+    if m.violations.is_empty() && m.stale.is_empty() {
+        let off = if m.wire.is_empty() {
+            String::new()
+        } else {
+            format!(", wire features {} off", m.wire.join(", "))
+        };
+        let _ = writeln!(
+            out,
+            "{PREFIX}: {module}: core {} — no infrastructure crate, no adapter member{off}",
+            m.core.join(", ")
+        );
+    }
+}
+
+/// Checks every Rust module of `root/paula.toml` that declares a hexagonal core.
+pub fn check(root: &Path) -> Result<Report, ArchError> {
+    let no_declaration = || ArchError::NoDeclaration {
+        root: root.to_path_buf(),
+    };
+    let config = config::load(root)?.ok_or_else(no_declaration)?;
+    let mut modules = Vec::new();
+    for module in &config.modules {
+        match module.lang {
+            Lang::Rust => {
+                if let Some(hex) = &module.hexagonal {
+                    modules.push(check_module(root, module, hex)?);
+                }
+            }
+        }
+    }
+    if modules.is_empty() {
+        return Err(no_declaration());
+    }
+    Ok(Report { modules })
+}
+
+fn check_module(root: &Path, module: &Module, hex: &Hexagonal) -> Result<ModuleReport, ArchError> {
+    let dir = root.join(&module.path);
+    let members = members(&dir)?;
+    let unknown: Vec<String> = hex
+        .core
+        .iter()
+        .filter(|n| !members.contains_key(*n))
+        .cloned()
+        .collect();
+    if !unknown.is_empty() {
+        return Err(ArchError::UnknownCore {
+            module: module.path.clone(),
+            names: unknown,
+            members: members.keys().cloned().collect(),
+        });
+    }
+    let mut tables = BTreeMap::new();
+    for name in &hex.core {
+        if let Some(manifest) = members.get(name) {
+            tables.insert(name.clone(), declared_features(manifest)?);
+        }
+    }
+    // A misspelt wire feature would be switched ON, and its red would blame the crate.
+    let stray: Vec<String> = hex
+        .wire_features
+        .iter()
+        .filter(|f| !tables.values().any(|t| t.contains_key(*f)))
+        .cloned()
+        .collect();
+    if !stray.is_empty() {
+        return Err(ArchError::StrayWire {
+            module: module.path.clone(),
+            names: stray,
+        });
+    }
+    let forbidden: BTreeSet<&str> = FORBIDDEN
+        .iter()
+        .copied()
+        .chain(hex.forbid.extend.iter().map(String::as_str))
+        .collect();
+    let mut hits = Vec::new();
+    for (name, table) in &tables {
+        let features = enabled_features(table, &hex.wire_features);
+        let tree = cargo(&dir, &tree_args(name, &features))?;
+        hits.extend(walk(name, &tree, &members, &hex.core, &forbidden));
+    }
+    Ok(sort_hits(module, hex, hits))
+}
+
+/// Splits hits into violations and tolerated edges; unused exceptions are stale.
+fn sort_hits(module: &Module, hex: &Hexagonal, hits: Vec<Hit>) -> ModuleReport {
+    let mut used = vec![false; hex.exceptions.len()];
+    let mut violations = Vec::new();
+    let mut tolerated = Vec::new();
+    for hit in hits {
+        let found = match hit.kind {
+            // An adapter edge is never tolerated: it inverts the hexagon itself.
+            Kind::Adapter => None,
+            Kind::Infrastructure => hex
+                .exceptions
+                .iter()
+                .zip(used.iter_mut())
+                .find(|(e, _)| e.from == hit.core && e.to == hit.dep),
+        };
+        match found {
+            Some((e, u)) => {
+                *u = true;
+                tolerated.push((hit, e.reason.clone()));
+            }
+            None => violations.push(hit),
+        }
+    }
+    let stale = hex
+        .exceptions
+        .iter()
+        .zip(&used)
+        .filter(|(_, u)| !**u)
+        .map(|(e, _)| Exception {
+            from: e.from.clone(),
+            to: e.to.clone(),
+            reason: e.reason.clone(),
+        })
+        .collect();
+    ModuleReport {
+        path: module.path.clone(),
+        core: hex.core.clone(),
+        wire: hex.wire_features.clone(),
+        violations,
+        tolerated,
+        stale,
+    }
+}
+
+fn tree_args(name: &str, features: &[String]) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "tree",
+        "-p",
+        name,
+        "-e",
+        "normal,build",
+        "--target",
+        "all",
+        "--no-default-features",
+        "--prefix",
+        "depth",
+        "--format",
+        "{p}",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    if !features.is_empty() {
+        args.push("--features".to_owned());
+        args.push(features.join(","));
+    }
+    args
+}
+
+fn cargo(dir: &Path, args: &[String]) -> Result<String, ArchError> {
+    let failed = |detail: String| ArchError::Cargo {
+        dir: dir.to_path_buf(),
+        command: args.first().cloned().unwrap_or_default(),
+        detail,
+    };
+    let out = Command::new("cargo")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .map_err(|e| failed(e.to_string()))?;
+    if !out.status.success() {
+        return Err(failed(String::from_utf8_lossy(&out.stderr).into_owned()));
+    }
+    String::from_utf8(out.stdout).map_err(|e| failed(format!("output is not UTF-8: {e}")))
+}
+
+/// Workspace members by package name, to their manifest path.
+fn members(dir: &Path) -> Result<BTreeMap<String, PathBuf>, ArchError> {
+    let args = ["tree", "--workspace", "--depth", "0", "--prefix", "none"]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .chain(["--format".to_owned(), "{p}".to_owned()])
+        .collect::<Vec<_>>();
+    let text = cargo(dir, &args)?;
+    Ok(text.lines().filter_map(parse_member).collect())
+}
+
+/// `name v0.1.0 (/abs/dir)` → (`name`, `/abs/dir/Cargo.toml`).
+fn parse_member(line: &str) -> Option<(String, PathBuf)> {
+    let line = line.trim_end();
+    let line = line.strip_suffix(" (proc-macro)").unwrap_or(line);
+    let (name, rest) = line.split_once(" v")?;
+    let (_, dir) = rest.split_once(" (")?;
+    let dir = dir.strip_suffix(')')?;
+    Some((name.to_owned(), Path::new(dir).join("Cargo.toml")))
+}
+
+type Features = BTreeMap<String, Vec<String>>;
+
+/// The manifest's `[features]`, plus the implicit feature cargo creates for each
+/// optional dependency no feature names as `dep:<name>`.
+fn declared_features(manifest: &Path) -> Result<Features, ArchError> {
+    let text = fs::read_to_string(manifest).map_err(|source| ArchError::ReadManifest {
+        path: manifest.to_path_buf(),
+        source,
+    })?;
+    let table: toml::Table = toml::from_str(&text).map_err(|source| ArchError::ParseManifest {
+        path: manifest.to_path_buf(),
+        source,
+    })?;
+    Ok(features_of(&table))
+}
+
+fn features_of(manifest: &toml::Table) -> Features {
+    let mut features: Features = manifest
+        .get("features")
+        .and_then(toml::Value::as_table)
+        .map(|t| t.iter().map(|(k, v)| (k.clone(), strings(v))).collect())
+        .unwrap_or_default();
+    let mut sections: Vec<&toml::Table> = Vec::new();
+    let targets = manifest.get("target").and_then(toml::Value::as_table);
+    for t in std::iter::once(manifest).chain(
+        targets
+            .into_iter()
+            .flat_map(|t| t.values().filter_map(toml::Value::as_table)),
+    ) {
+        for key in ["dependencies", "build-dependencies"] {
+            if let Some(deps) = t.get(key).and_then(toml::Value::as_table) {
+                sections.push(deps);
+            }
+        }
+    }
+    for deps in sections {
+        for (name, spec) in deps {
+            let optional = spec
+                .get("optional")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false);
+            let explicit = format!("dep:{name}");
+            let named = features.values().flatten().any(|e| *e == explicit);
+            if optional && !named {
+                features
+                    .entry(name.clone())
+                    .or_insert_with(|| vec![explicit]);
+            }
+        }
+    }
+    features
+}
+
+fn strings(v: &toml::Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(toml::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Every feature except the wire ones and those that turn a wire one back on.
+fn enabled_features(table: &Features, wire: &[String]) -> Vec<String> {
+    table
+        .keys()
+        .filter(|f| !reaches_wire(table, f, wire, &mut BTreeSet::new()))
+        .cloned()
+        .collect()
+}
+
+/// A feature that includes a wire feature — `default`, an umbrella `full` — would turn
+/// it back on. Only plain names include features: `dep:x` and `x/feat` name dependencies.
+fn reaches_wire<'a>(
+    table: &'a Features,
+    feature: &'a str,
+    wire: &[String],
+    seen: &mut BTreeSet<&'a str>,
+) -> bool {
+    if wire.iter().any(|w| w == feature) {
+        return true;
+    }
+    if !seen.insert(feature) {
+        return false;
+    }
+    table.get(feature).is_some_and(|entries| {
+        entries
+            .iter()
+            .filter(|e| !e.contains([':', '/']))
+            .any(|e| reaches_wire(table, e, wire, seen))
+    })
+}
+
+/// Walks `cargo tree --prefix depth --format {p}` output. The path to a line is the
+/// last name seen at each shallower depth. Below a hit, nothing more is reported;
+/// each crate is reported once per core package.
+fn walk(
+    core_name: &str,
+    tree: &str,
+    members: &BTreeMap<String, PathBuf>,
+    core: &[String],
+    forbidden: &BTreeSet<&str>,
+) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    let mut path: Vec<String> = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut skip_below = usize::MAX;
+    for (depth, dep) in tree.lines().filter_map(parse_tree_line) {
+        path.truncate(depth);
+        path.push(dep.to_owned());
+        if depth > skip_below {
+            continue;
+        }
+        skip_below = usize::MAX;
+        if depth == 0 {
+            continue;
+        }
+        let kind = if forbidden.contains(dep) {
+            Kind::Infrastructure
+        } else if members.contains_key(dep) && !core.iter().any(|c| c == dep) {
+            Kind::Adapter
+        } else {
+            continue;
+        };
+        skip_below = depth;
+        if seen.insert(dep.to_owned()) {
+            hits.push(Hit {
+                core: core_name.to_owned(),
+                dep: dep.to_owned(),
+                kind,
+                path: path.clone(),
+            });
+        }
+    }
+    hits
+}
+
+/// `<depth><name> v<version> …` → (depth, name).
+fn parse_tree_line(line: &str) -> Option<(usize, &str)> {
+    let digits = line.find(|c: char| !c.is_ascii_digit())?;
+    let depth = line.get(..digits)?.parse().ok()?;
+    let (name, _) = line.get(digits..)?.split_once(" v")?;
+    (!name.is_empty() && !name.contains(char::is_whitespace)).then_some((depth, name))
+}
+
+#[cfg(test)]
+mod tests;
