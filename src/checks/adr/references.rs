@@ -2,7 +2,7 @@
 //! when no such record exists. That is what a deleted record leaves behind: git is the
 //! archive, and a comment pointing at a missing file is not.
 //!
-//! Scanned: tracked text files (`git grep`) minus `CHANGELOG.md` (release history names
+//! Scanned: tracked text files, as `git grep` reads them, minus `CHANGELOG.md` (release history names
 //! the records of its day), installed agent assets, any directory holding its own
 //! `docs/adr/` (a vendored corpus numbers its own records) and `adr.reference-exclude`.
 //! A reference qualified by one of `adr.external-prefixes` (`shared ADR-NNNN`) names
@@ -13,10 +13,13 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use std::fs;
+use std::io;
+
 use super::{AdrError, Corpus, locate, pattern};
 use crate::config;
 use crate::report::Report;
-use crate::support::git;
+use crate::support::git::{self, Discovered};
 
 static ADR_ID: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?-u:\b)ADR-([0-9]{4})(?-u:\b)"));
 /// A link to a record's file: `docs/adr/NNNN-slug.md`, `../adr/NNNN-slug.md`.
@@ -25,12 +28,15 @@ static ADR_LINK: LazyLock<Regex> =
 /// Inside the corpus, a record links its sibling by bare file name: `[x](0003-y.md)`.
 static SIBLING_LINK: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"\]\((?:\./)?([0-9]{4}-[A-Za-z0-9_.-]*\.md)(?-u:\b)"));
-/// What `git grep -E` selects: a line that can hold any of the three forms above.
-const REFERENCE_LINE: &str = r"ADR-[0-9]{4}|adr/[0-9]{4}-|\]\((\./)?[0-9]{4}-";
+/// A line that can hold any of the three forms above: what the scan reads further.
+static REFERENCE_LINE: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"ADR-[0-9]{4}|adr/[0-9]{4}-|\]\((\./)?[0-9]{4}-"));
+/// Bytes read for a NUL before a file counts as binary, as `git grep -I` does.
+const BINARY_PROBE: usize = 8000;
 const SHOWN: usize = 50;
-const WHAT: &str = "the reference scan";
+pub(super) const WHAT: &str = "the reference scan";
 
-/// One `git grep` hit: a repo-root-relative file, a line number, the line.
+/// One candidate line: a repo-root-relative file, a line number, the line.
 struct Hit {
     file: String,
     line: String,
@@ -42,19 +48,20 @@ struct Hit {
 /// record is deleted.
 pub(super) fn scan(
     corpus: &Corpus,
+    git: &Discovered,
     names: &[String],
     report: &mut Report,
 ) -> Result<Vec<String>, AdrError> {
-    if git::outside_repository(&corpus.root, WHAT)? {
+    let Discovered::Found(repo) = git else {
         report.say("not a git repository — reference scan skipped.");
         return Ok(Vec::new());
-    }
-    let located = locate(corpus, WHAT)?;
-    let hits = candidate_lines(corpus, &located.top, located.corpus.as_deref())?;
+    };
+    let located = locate(corpus, repo)?;
+    let hits = candidate_lines(corpus, repo, located.as_deref())?;
     let known = Known::new(names, &corpus.settings.external_prefixes);
     let mut found = Vec::new();
     for hit in &hits {
-        let in_corpus = located.corpus.as_deref() == Some(parent(&hit.file));
+        let in_corpus = located.as_deref() == Some(parent(&hit.file));
         found.extend(
             dangling_in(&hit.text, in_corpus, &known)
                 .into_iter()
@@ -173,68 +180,59 @@ fn under(file: &str, prefix: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// Tracked, non-binary lines that can mention a record, read from the root: from a
-/// subdirectory the scan would cover only that subdirectory, and read as clean.
+/// Tracked, non-binary lines that can mention a record, in the work tree as `git grep`
+/// reads it: the whole repository, whatever directory paula runs from. A tracked file
+/// missing from the work tree has nothing to say; one that cannot be read stops the scan.
 fn candidate_lines(
     corpus: &Corpus,
-    top: &std::path::Path,
+    repo: &git::Repo,
     corpus_dir: Option<&str>,
 ) -> Result<Vec<Hit>, AdrError> {
-    // The skipped paths go to git as pathspecs: their matches never come back.
-    let mut args: Vec<String> = [
-        // --no-color: a colour-forcing config (color.ui=always) would wrap every match
-        // in escape codes the patterns cannot see through, a false clean.
-        "grep",
-        "--no-color",
-        "-z",
-        "-n",
-        "-I",
-        "-E",
-        REFERENCE_LINE,
-        "--",
-        ".",
-        ":(exclude,glob)**/CHANGELOG.md",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    for prefix in unscanned_prefixes(corpus, top, corpus_dir)? {
-        args.push(format!(":(exclude,literal){prefix}"));
+    let tracked = repo.tracked(WHAT)?;
+    let skipped = unscanned_prefixes(corpus, &tracked, corpus_dir);
+    let mut hits = Vec::new();
+    for file in tracked.iter().filter(|t| t.is_file) {
+        // Release history names the records of its day.
+        let changelog = file.path.rsplit('/').next() == Some("CHANGELOG.md");
+        if changelog || skipped.iter().any(|p| under(&file.path, p)) {
+            continue;
+        }
+        let path = repo.top().join(&file.path);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(source) => return Err(AdrError::ReadTracked { path, source }),
+        };
+        if bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        for (n, line) in text.split('\n').enumerate() {
+            if REFERENCE_LINE.is_match(line) {
+                hits.push(Hit {
+                    file: file.path.clone(),
+                    line: (n + 1).to_string(),
+                    text: line.to_owned(),
+                });
+            }
+        }
     }
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = git::read(top, &args, &[0, 1], WHAT)?;
-    Ok(out
-        .split('\n')
-        .filter(|row| !row.is_empty())
-        .filter_map(|row| {
-            let mut fields = row.splitn(3, '\0');
-            Some(Hit {
-                file: fields.next()?.to_owned(),
-                line: fields.next()?.to_owned(),
-                text: fields.next().unwrap_or_default().to_owned(),
-            })
-        })
-        .collect())
+    Ok(hits)
 }
 
 /// Path prefixes whose ADR numbers are not references to this corpus.
 fn unscanned_prefixes(
     corpus: &Corpus,
-    top: &std::path::Path,
+    tracked: &[git::Tracked],
     corpus_dir: Option<&str>,
-) -> Result<Vec<String>, AdrError> {
-    let listed = git::read(
-        top,
-        &["ls-files", "-z", "--", ":(glob)**/docs/adr/**"],
-        &[0],
-        WHAT,
-    )?;
+) -> Vec<String> {
     let mut prefixes: Vec<String> = corpus
         .builtin
         .never_scanned
         .iter()
         .map(|n| n.path.clone())
         .collect();
-    for file in listed.split('\0') {
+    for file in tracked.iter().map(|t| t.path.as_str()) {
         // A directory holding its own docs/adr/ is a vendored corpus with its own numbering.
         let Some((owner, _)) = file.split_once("/docs/adr/") else {
             continue;
@@ -245,7 +243,7 @@ fn unscanned_prefixes(
         }
     }
     prefixes.extend(corpus.settings.reference_prefixes());
-    Ok(prefixes)
+    prefixes
 }
 
 pub(super) fn report(corpus: &Corpus, found: &[String], strict: bool, report: &mut Report) {

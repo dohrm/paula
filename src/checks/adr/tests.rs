@@ -17,9 +17,17 @@ fn the_status_is_the_first_word_of_the_first_status_line() {
 }
 
 #[test]
-fn a_status_line_in_a_diff_is_one_added_or_removed() {
-    assert!(STATUS_IN_DIFF.is_match("@@\n-- **Status**: Proposed\n+- **Status**: Accepted\n"));
-    assert!(!STATUS_IN_DIFF.is_match("@@\n - **Status**: Accepted\n+more prose\n"));
+fn status_lines_are_compared_and_prose_is_not() {
+    let head = "# x\n- **Status**: Proposed\n\nprose\n";
+    assert_ne!(
+        status_lines(head),
+        status_lines("# x\n-  **Status**: Accepted\n\nprose\n")
+    );
+    assert_eq!(
+        status_lines(head),
+        status_lines("# x\n- **Status**: Proposed\n\nmore prose\n")
+    );
+    assert!(status_lines(" - **Status**: Accepted\n").is_empty());
 }
 
 #[test]
@@ -32,7 +40,7 @@ fn only_second_level_headings_outside_the_canonical_five_are_odd() {
 
 #[test]
 fn every_pattern_compiles() {
-    for re in [&STATUS_LINE, &STATUS_IN_DIFF, &HEADING] {
+    for re in [&STATUS_LINE, &HEADING] {
         assert!(!re.as_str().is_empty());
     }
 }

@@ -1,5 +1,5 @@
 //! What the checks share and own no verdict of: Markdown reading, path arithmetic,
-//! the subprocesses they call (git, cargo).
+//! git history (read in process with gix) and the cargo subprocess.
 
 pub mod git;
 pub mod markdown;

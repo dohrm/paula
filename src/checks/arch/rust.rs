@@ -374,7 +374,7 @@ fn cargo(dir: &Path, args: &[String]) -> Result<String, ArchError> {
         command: args.first().cloned().unwrap_or_default(),
         detail,
     };
-    let out = process::run("cargo", args, dir, &[]).map_err(|e| failed(e.to_string()))?;
+    let out = process::run("cargo", args, dir).map_err(|e| failed(e.to_string()))?;
     if !out.status.success() {
         return Err(failed(String::from_utf8_lossy(&out.stderr).into_owned()));
     }

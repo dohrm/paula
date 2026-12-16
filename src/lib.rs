@@ -6,7 +6,7 @@
 //! - `checks`: one module per command, each exposing its clap `Command` and `run`;
 //! - `config`: `paula.toml`, shared by every check;
 //! - `report`: what a command prints and its exit code;
-//! - `support`: Markdown, paths and subprocesses (git, cargo) the checks share.
+//! - `support`: Markdown, paths, git (read in process with gix) and the cargo subprocess.
 
 pub mod checks;
 pub mod config;

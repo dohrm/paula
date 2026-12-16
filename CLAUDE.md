@@ -31,8 +31,9 @@ real invariant keeps `#[allow(..., reason = "...")]`).
   defaults — dirs, budgets, ADR statuses and sections, never-scanned paths, forbidden
   crates. Data goes there (every ban or exemption with its `reason`), embedded with
   `include_str!` and typed in `defaults.rs`; patterns, advice and messages stay in code.
-- `src/support/`: what checks share (Markdown, paths, the git and process subprocess
-  wrappers).
+- `src/support/`: what checks share — Markdown, paths, `git.rs` (git read in process
+  with the `gix` crate; no `git` binary at run time) and `process.rs` (the cargo
+  subprocess).
 
 ## Test layout
 

@@ -11,7 +11,7 @@ use regex::Regex;
 use super::{AdrError, Corpus, locate, pattern};
 use crate::report::Report;
 use crate::report::exit;
-use crate::support::git;
+use crate::support::git::{self, Discovered, Head};
 
 static RETIRED_ID: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)^(?:ADR-)?([0-9]{1,4})$"));
 static RECORD_NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"^([0-9]{4})-[^/]*\.md$"));
@@ -19,20 +19,6 @@ static TITLE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^#\s+(.+)$"));
 static TITLE_ID: LazyLock<Regex> = LazyLock::new(|| pattern(r"^ADR-[0-9]{4}\s*[:—-]\s*"));
 static STATUS: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^-\s*\*\*Status\*\*:\s*(.+)$"));
 const WHAT: &str = "reading retired records";
-/// Deletions only, one block per commit. `--no-renames`: a renamed record reads as
-/// deleted, then the number filter keeps it out, whatever the caller's diff.renames.
-const LOG: [&str; 9] = [
-    "-c",
-    "core.quotePath=false",
-    "log",
-    "--no-renames",
-    "--diff-filter=D",
-    "--name-only",
-    "--date=short",
-    "--format=%x01%h%x09%ad%x09%s",
-    "--",
-];
-
 /// A record's last version, read from the commit that deleted it.
 struct Retired {
     file: String,
@@ -47,13 +33,12 @@ pub(super) fn retired(root: &Path, id: Option<&str>) -> Result<Report, AdrError>
     let only = parse_id(id)?;
     let corpus = Corpus::load(root)?;
     let mut report = Report::default();
-    if git::outside_repository(root, WHAT)? {
+    let Discovered::Found(repo) = git::open(root, WHAT)? else {
         report.say("not a git repository — no history to read retired records from.");
         return Ok(report);
-    }
-    // git log prints repo-root-relative paths: resolve the dir the same way.
-    let located = locate(&corpus, WHAT)?;
-    let corpus_dir = match located.corpus {
+    };
+    // History holds repo-root-relative paths: resolve the dir the same way.
+    let corpus_dir = match locate(&corpus, &repo)? {
         Some(dir) if !dir.is_empty() && !(corpus.path.exists() && !corpus.path.is_dir()) => dir,
         Some(_) | None => {
             return Err(AdrError::NotACorpusDir {
@@ -61,25 +46,16 @@ pub(super) fn retired(root: &Path, id: Option<&str>) -> Result<Report, AdrError>
             });
         }
     };
-    // Through `read`: a git that cannot run is an error here too, never "no commit yet".
-    if git::read(
-        root,
-        &["rev-parse", "--quiet", "--verify", "HEAD"],
-        &[0, 1],
-        WHAT,
-    )?
-    .is_empty()
-    {
+    // A HEAD that cannot be read is an error, never "no commit yet".
+    let Head::Born(head) = repo.head(WHAT)? else {
         report.say("no commit yet — no record has been retired.");
         return Ok(report);
-    }
-    if git::probe(root, &["rev-parse", "--is-shallow-repository"])
-        .is_some_and(|s| s.trim() == "true")
-    {
+    };
+    if repo.is_shallow() {
         report.warn("shallow clone — history is cut, an older retirement may be missing.");
     }
     let names = corpus.records()?;
-    let found = retired_records(root, &corpus_dir, &names, only.as_deref())?;
+    let found = retired_records(&repo, head, &corpus_dir, &names, only.as_deref())?;
     match only {
         Some(id) => show_one(&corpus, &corpus_dir, &names, &id, &found, report),
         None => Ok(list(&corpus_dir, &found, report)),
@@ -103,41 +79,31 @@ fn parse_id(id: Option<&str>) -> Result<Option<String>, AdrError> {
 
 /// Deleted records whose number is gone from the corpus, newest deletion per number.
 fn retired_records(
-    root: &Path,
+    repo: &git::Repo,
+    head: gix::ObjectId,
     corpus_dir: &str,
     names: &[String],
     only: Option<&str>,
 ) -> Result<BTreeMap<String, Retired>, AdrError> {
     let on_disk: Vec<String> = names.iter().filter_map(|n| number(n)).collect();
-    let pathspec = format!(":(top,literal){corpus_dir}");
-    let mut args = LOG.to_vec();
-    args.push(&pathspec);
-    let log = git::read(root, &args, &[0], WHAT)?;
     let mut by_id = BTreeMap::new();
-    for block in log.split('\u{1}').skip(1) {
-        let mut lines = block.split('\n');
-        let mut head = lines.next().unwrap_or_default().split('\t');
-        let commit = head.next().unwrap_or_default().to_owned();
-        let date = head.next().unwrap_or_default().to_owned();
-        let subject = head.collect::<Vec<_>>().join("\t");
-        for file in lines.filter(|f| !f.is_empty()) {
-            let (dir, base) = file.rsplit_once('/').unwrap_or((".", file));
-            let Some(id) = number(base) else { continue };
-            let wanted = only.is_none_or(|o| o == id);
-            if dir != corpus_dir || on_disk.contains(&id) || by_id.contains_key(&id) || !wanted {
-                continue;
-            }
-            // The version the deleting commit removed: the record's last words.
-            let text = git::read(root, &["show", &format!("{commit}^:{file}")], &[0], WHAT)?;
-            let record = Retired {
-                file: file.to_owned(),
-                commit: commit.clone(),
-                date: date.clone(),
-                subject: subject.clone(),
-                text,
-            };
-            by_id.insert(id, record);
+    for deleted in repo.deletions(head, corpus_dir, WHAT)? {
+        let base = deleted.file.rsplit('/').next().unwrap_or_default();
+        let Some(id) = number(base) else { continue };
+        let wanted = only.is_none_or(|o| o == id);
+        if on_disk.contains(&id) || by_id.contains_key(&id) || !wanted {
+            continue;
         }
+        // The version the deleting commit removed: the record's last words.
+        let text = String::from_utf8_lossy(&repo.blob(deleted.blob, WHAT)?).into_owned();
+        let record = Retired {
+            file: deleted.file,
+            commit: deleted.commit,
+            date: deleted.date,
+            subject: deleted.subject,
+            text,
+        };
+        by_id.insert(id, record);
     }
     Ok(by_id)
 }

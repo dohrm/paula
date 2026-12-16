@@ -28,7 +28,7 @@ use regex::Regex;
 
 use crate::config::{self, Adr, AdrDefaults, ConfigError, UnitCeiling};
 use crate::report::{Report, exit};
-use crate::support::git::{self, GitError};
+use crate::support::git::{self, Discovered, GitError, Head};
 use crate::support::{markdown, paths};
 
 mod references;
@@ -59,8 +59,6 @@ pub fn run(root: &Path, command: &Command) -> Report {
 
 static STATUS_LINE: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?m)^-\s*\*\*Status\*\*:\s*(\S+)"));
-/// A status line in a unified diff, added or removed.
-static STATUS_IN_DIFF: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^[+-]-\s*\*\*Status\*\*:"));
 static HEADING: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^##[^#].*$"));
 
 #[allow(
@@ -81,6 +79,8 @@ pub enum AdrError {
     Git(#[from] GitError),
     #[error("{path}: cannot list the decision records: {source}")]
     ReadDir { path: PathBuf, source: io::Error },
+    #[error("{path}: cannot read a tracked file for the reference scan: {source}")]
+    ReadTracked { path: PathBuf, source: io::Error },
     #[error("{path}: cannot read the record: {source}")]
     ReadRecord { path: PathBuf, source: io::Error },
     #[error("{path}: cannot resolve the path: {source}")]
@@ -98,6 +98,7 @@ impl AdrError {
             Self::Git(_)
             | Self::ReadDir { .. }
             | Self::ReadRecord { .. }
+            | Self::ReadTracked { .. }
             | Self::Resolve { .. }
             | Self::RetiredId { .. }
             | Self::NotACorpusDir { .. } => exit::CANNOT_ANSWER,
@@ -107,7 +108,6 @@ impl AdrError {
 
 /// The `[adr]` settings and where they put the corpus.
 struct Corpus {
-    root: PathBuf,
     settings: Adr,
     /// The built-in lists and budget `paula.toml` does not override.
     builtin: &'static AdrDefaults,
@@ -121,7 +121,6 @@ impl Corpus {
     fn load(root: &Path) -> Result<Self, AdrError> {
         let settings = config::load(root)?.map(|c| c.adr).unwrap_or_default();
         Ok(Self {
-            root: root.to_path_buf(),
             builtin: &config::builtin()?.adr,
             shown: slashed(&settings.dir),
             path: root.join(&settings.dir),
@@ -183,26 +182,14 @@ fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// The repository root and the corpus dir relative to it, as git prints paths.
-struct Located {
-    top: PathBuf,
-    /// `None` when the dir is not below the root; `""` when it is the root.
-    corpus: Option<String>,
-}
+/// The corpus dir relative to the work tree's root, as git prints paths: `None` when
+/// the dir is not below the root; `""` when it is the root.
+type Located = Option<String>;
 
 /// Locates the corpus whatever spelling (`../docs/adr`, an absolute path) reaches it.
 /// Both sides are real paths, the dir up to its nearest existing ancestor: the dir is
 /// gone once its last record is.
-fn locate(corpus: &Corpus, what: &'static str) -> Result<Located, AdrError> {
-    let top = git::read(&corpus.root, &["rev-parse", "--show-toplevel"], &[0], what)?;
-    let top = PathBuf::from(top.trim());
-    let resolve = |path: &Path| {
-        fs::canonicalize(path).map_err(|source| AdrError::Resolve {
-            path: path.to_path_buf(),
-            source,
-        })
-    };
-    let top_real = resolve(&top)?;
+fn locate(corpus: &Corpus, repo: &git::Repo) -> Result<Located, AdrError> {
     let absolute = std::path::absolute(&corpus.path).map_err(|source| AdrError::Resolve {
         path: corpus.path.clone(),
         source,
@@ -216,11 +203,60 @@ fn locate(corpus: &Corpus, what: &'static str) -> Result<Located, AdrError> {
         tail.push(name.to_os_string());
         head = parent.to_path_buf();
     }
-    let mut real = resolve(&head)?;
+    let mut real = fs::canonicalize(&head).map_err(|source| AdrError::Resolve {
+        path: head.clone(),
+        source,
+    })?;
     real.extend(tail.iter().rev());
-    let corpus = real.strip_prefix(&top_real).ok().map(slashed);
-    Ok(Located { top, corpus })
+    Ok(real.strip_prefix(repo.top()).ok().map(slashed))
 }
+
+/// What the status guard can compare a record against.
+enum Guard<'a> {
+    /// Outside a repository there is no history: only the status words are checked.
+    NoRepository,
+    /// A repository with no commit yet: nothing to compare against either.
+    NoCommit,
+    Head {
+        repo: &'a git::Repo,
+        /// The corpus dir, repo-root-relative ([`Located`]).
+        dir: Located,
+    },
+}
+
+impl<'a> Guard<'a> {
+    fn new(corpus: &Corpus, git: &'a Discovered) -> Result<Self, AdrError> {
+        let Discovered::Found(repo) = git else {
+            return Ok(Self::NoRepository);
+        };
+        Ok(match repo.head(GUARD)? {
+            Head::Unborn => Self::NoCommit,
+            Head::Born(_) => Self::Head {
+                repo,
+                dir: locate(corpus, repo)?,
+            },
+        })
+    }
+
+    /// Says why the guard compared nothing, when it did not.
+    fn explain(&self, report: &mut Report) {
+        match self {
+            Self::NoRepository => {
+                report.say("not a git repository, so there is no history to compare against.");
+                report.say(
+                    "  The guard becomes real once the directory is a repository with a commit.",
+                );
+            }
+            Self::NoCommit => {
+                report.say("no commit yet, so there is nothing to compare against.");
+                report.say("  The guard becomes real with the repository's first commit.");
+            }
+            Self::Head { .. } => {}
+        }
+    }
+}
+
+const GUARD: &str = "the status guard";
 
 /// One record's verdicts.
 struct Record {
@@ -234,21 +270,21 @@ struct Record {
 fn check(root: &Path, strict: bool) -> Result<Report, AdrError> {
     let corpus = Corpus::load(root)?;
     let names = corpus.records()?;
+    // Opened once for the guard and the scan; a repository that cannot be opened stops
+    // the reference scan first of all, so its error says so.
+    let git = git::open(root, references::WHAT)?;
     let mut report = Report::default();
     if names.is_empty() {
-        return no_records(&corpus, strict, report);
+        return no_records(&corpus, &git, strict, report);
     }
-    let has_head = git::probe(root, &["rev-parse", "--verify", "HEAD"]).is_some();
+    let guard = Guard::new(&corpus, &git)?;
     let mut records = Vec::new();
     for name in &names {
-        records.push(read_record(&corpus, name, has_head)?);
+        records.push(read_record(&corpus, &guard, name)?);
     }
-    if !has_head {
-        report.say("no commit yet, so there is nothing to compare against.");
-        report.say("  The guard becomes real with the repository's first commit.");
-    }
+    guard.explain(&mut report);
     let budget = report_budget(&corpus, &names, &records, strict, &mut report);
-    let dangling = references::scan(&corpus, &names, &mut report)?;
+    let dangling = references::scan(&corpus, &git, &names, &mut report)?;
     if !dangling.is_empty() {
         references::report(&corpus, &dangling, strict, &mut report);
     }
@@ -299,8 +335,13 @@ fn verdict(
 /// A repo with no decision records is not a failing repo: the gate can be wired before
 /// the first record exists and stay wired after the last one is removed. Then every
 /// reference left in the tree dangles, so the scan still runs.
-fn no_records(corpus: &Corpus, strict: bool, mut report: Report) -> Result<Report, AdrError> {
-    let dangling = references::scan(corpus, &[], &mut report)?;
+fn no_records(
+    corpus: &Corpus,
+    git: &Discovered,
+    strict: bool,
+    mut report: Report,
+) -> Result<Report, AdrError> {
+    let dangling = references::scan(corpus, git, &[], &mut report)?;
     if !dangling.is_empty() {
         references::report(corpus, &dangling, strict, &mut report);
         report.exit = if strict { exit::VIOLATION } else { exit::CLEAN };
@@ -315,7 +356,7 @@ fn no_records(corpus: &Corpus, strict: bool, mut report: Report) -> Result<Repor
     Ok(report)
 }
 
-fn read_record(corpus: &Corpus, name: &str, has_head: bool) -> Result<Record, AdrError> {
+fn read_record(corpus: &Corpus, guard: &Guard<'_>, name: &str) -> Result<Record, AdrError> {
     let path = corpus.path.join(name);
     let text = fs::read_to_string(&path).map_err(|source| AdrError::ReadRecord { path, source })?;
     let words = text.split_whitespace().count();
@@ -324,16 +365,17 @@ fn read_record(corpus: &Corpus, name: &str, has_head: bool) -> Result<Record, Ad
         words,
         oversized: corpus.ceiling().is_some_and(|c| words > c as usize),
         invented: odd_sections(&text, &corpus.builtin.section_keywords),
-        problem: status_problem(corpus, &shown, &text, has_head)?,
+        problem: status_problem(corpus, guard, (&shown, name), &text)?,
     })
 }
 
-/// The status-line verdict for one record, `None` when it is in order.
+/// The status-line verdict for one record, `None` when it is in order. `record` is
+/// its path as messages show it, and its file name.
 fn status_problem(
     corpus: &Corpus,
-    shown: &str,
+    guard: &Guard<'_>,
+    (shown, name): (&str, &str),
     text: &str,
-    has_head: bool,
 ) -> Result<Option<String>, AdrError> {
     let Some(status) = status_of(text) else {
         return Ok(Some(format!("{shown}: no '- **Status**:' line.")));
@@ -346,27 +388,49 @@ fn status_problem(
         )));
     }
     // Anything an agent is allowed to write needs no further proof.
-    if status == "Proposed" || !has_head {
+    let Guard::Head { repo, dir } = guard else {
+        return Ok(None);
+    };
+    if status == "Proposed" {
         return Ok(None);
     }
-    let tracked = git::probe(&corpus.root, &["ls-files", "--error-unmatch", shown]).is_some();
-    if !tracked {
+    // A corpus outside the work tree tracks nothing.
+    let path = dir.as_deref().map(|d| {
+        if d.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{d}/{name}")
+        }
+    });
+    let tracked = match &path {
+        Some(p) => repo.is_tracked(p, GUARD)?,
+        None => false,
+    };
+    let (Some(path), true) = (path, tracked) else {
         return Ok(Some(format!(
             "{shown}: a new ADR must be 'Proposed' — accepting it is the human's call."
         )));
-    }
-    let diff = git::read(
-        &corpus.root,
-        &["diff", "--no-color", "HEAD", "--", shown],
-        &[0],
-        "comparing the status line with HEAD",
-    )?;
-    Ok(STATUS_IN_DIFF.is_match(&diff).then(|| {
+    };
+    let committed = repo.at_head(&path, GUARD)?.unwrap_or_default();
+    let moved = status_lines(&String::from_utf8_lossy(&committed)) != status_lines(text);
+    Ok(moved.then(|| {
         format!(
             "{shown}: the status line changed to '{status}' without a commit.\n  \
              An agent may amend an ADR's prose; moving its status is the human's act."
         )
     }))
+}
+
+/// Every status line, in order: what a diff against HEAD would show as added or
+/// removed when it differs. Only the status line is compared, so amending the prose
+/// of an accepted record stays green.
+fn status_lines(text: &str) -> Vec<&str> {
+    text.split('\n')
+        .filter(|line| {
+            line.strip_prefix('-')
+                .is_some_and(|rest| rest.trim_start().starts_with("**Status**:"))
+        })
+        .collect()
 }
 
 /// The first word of the record's status line.

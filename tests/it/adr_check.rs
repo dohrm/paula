@@ -264,6 +264,38 @@ fn without_a_commit_there_is_nothing_to_compare_against() {
 }
 
 #[test]
+fn outside_a_git_repository_the_status_guard_says_why_it_is_skipped() {
+    let f = Fixture::new();
+    f.write(
+        "docs/adr/0001-x.md",
+        &RECORD.replace("Proposed", "Accepted"),
+    );
+    let r = f.check(false);
+    assert_eq!(r.code, Some(0), "{}", r.out);
+    assert_has(
+        &r,
+        "not a git repository, so there is no history to compare against.",
+    );
+    assert_lacks(&r, "no commit yet");
+}
+
+#[test]
+fn an_index_that_cannot_be_read_stops_the_status_guard() {
+    let f = Fixture::new();
+    f.write(
+        "docs/adr/0001-x.md",
+        &RECORD.replace("Proposed", "Accepted"),
+    );
+    f.commit_base();
+    fs::write(f.path(".git/index"), "not an index").unwrap();
+    let r = f.check(false);
+    assert_eq!(r.code, Some(2), "{}", r.out);
+    // The guard's own read fails, before the reference scan gets to it.
+    assert_has(&r, "the status guard failed (git ls-files)");
+    assert_lacks(&r, "a new ADR must be 'Proposed'");
+}
+
+#[test]
 fn a_status_moved_without_a_commit_fails_and_prose_or_a_withdrawal_does_not() {
     let f = Fixture::new();
     f.write("docs/adr/0001-x.md", RECORD);
@@ -432,26 +464,19 @@ fn a_long_list_of_dangling_references_is_cut_never_the_count() {
 
 #[cfg(unix)]
 #[test]
-fn a_git_killed_by_a_signal_is_named_never_a_clean_scan() {
+fn a_tracked_file_that_cannot_be_read_is_named_never_a_clean_scan() {
     use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
     f.write("docs/adr/0001-x.md", RECORD);
+    f.write("src/locked.md", "ADR-0009\n");
     f.commit_base();
-    // A git that dies on `grep` and is the real one otherwise.
-    let real = Command::new("sh")
-        .args(["-c", "command -v git"])
-        .output()
-        .unwrap();
-    let real = String::from_utf8_lossy(&real.stdout).trim().to_owned();
-    f.write(
-        "bin/git",
-        &format!("#!/bin/sh\n[ \"$1\" = grep ] && kill -KILL $$\nexec \"{real}\" \"$@\"\n"),
-    );
-    fs::set_permissions(f.path("bin/git"), fs::Permissions::from_mode(0o755)).unwrap();
-    let r = f.paula_in(&f.dir, &["adr", "check", "--strict"], Some(&f.path("bin")));
+    fs::set_permissions(f.path("src/locked.md"), fs::Permissions::from_mode(0o000)).unwrap();
+    let r = f.check(true);
+    fs::set_permissions(f.path("src/locked.md"), fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(r.code, Some(2), "{}", r.out);
     assert!(
-        r.stderr.contains("reference scan failed (git grep)") && r.stderr.contains("SIGKILL"),
+        r.stderr
+            .contains("src/locked.md: cannot read a tracked file for the reference scan"),
         "{}",
         r.stderr
     );
