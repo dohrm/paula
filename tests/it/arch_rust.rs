@@ -1,0 +1,349 @@
+//! `paula arch rust` through the built binary, on fixture cargo workspaces.
+//!
+//! Path crates only — `sqlx` and `serde_json` under `ws/vendor/` are local stand-ins,
+//! matched by package name — so `cargo tree` runs offline. Cases ported from
+//! claude-rules `test/rust-gates.test.mjs` (`rust-arch`), the oracle.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const ROOT_TOML: &str = r#"[workspace]
+resolver = "2"
+members = ["domain", "adapter"]
+exclude = ["vendor"]
+"#;
+
+const DOMAIN_TOML: &str = r#"[package]
+name = "domain"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+"#;
+
+const ADAPTER_TOML: &str = r#"[package]
+name = "adapter"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+domain = { path = "../domain" }
+"#;
+
+/// `sqlx` and `serde_json` stand in for the real crates, `orm` is a wrapper that pulls
+/// sqlx in, `lib` has sqlx behind its `db` feature, `utoipa` pulls serde_json in.
+const VENDOR: [(&str, &str); 5] = [
+    ("sqlx", ""),
+    ("serde_json", ""),
+    ("orm", "sqlx = { path = \"../sqlx\" }\n"),
+    (
+        "lib",
+        "sqlx = { path = \"../sqlx\", optional = true }\n\n[features]\ndb = [\"dep:sqlx\"]\n",
+    ),
+    ("utoipa", "serde_json = { path = \"../serde_json\" }\n"),
+];
+
+const CORE: &str = "core = [\"domain\"]\n";
+
+struct Repo {
+    dir: PathBuf,
+}
+
+impl Repo {
+    /// A repository with the cargo workspace under `ws/`, declared with `hexagonal`.
+    fn new(name: &str, hexagonal: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("paula-it-arch-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let repo = Self { dir };
+        repo.write("ws/Cargo.toml", ROOT_TOML);
+        repo.write("ws/domain/Cargo.toml", DOMAIN_TOML);
+        repo.write("ws/domain/src/lib.rs", "");
+        repo.write("ws/adapter/Cargo.toml", ADAPTER_TOML);
+        repo.write("ws/adapter/src/lib.rs", "");
+        for (krate, deps) in VENDOR {
+            let manifest = format!(
+                "[package]\nname = \"{krate}\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\n{deps}"
+            );
+            repo.write(&format!("ws/vendor/{krate}/Cargo.toml"), &manifest);
+            repo.write(&format!("ws/vendor/{krate}/src/lib.rs"), "");
+        }
+        repo.hexagonal(hexagonal);
+        repo
+    }
+
+    fn write(&self, rel: &str, text: &str) {
+        let path = self.dir.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    /// `paula.toml` with the `ws` module and `body` as its `[module.hexagonal]` table;
+    /// an empty body declares the module without a core.
+    fn hexagonal(&self, body: &str) {
+        let table = if body.is_empty() {
+            String::new()
+        } else {
+            format!("\n[module.hexagonal]\n{body}")
+        };
+        self.write(
+            "paula.toml",
+            &format!("version = 1\n\n[[module]]\npath = \"ws\"\nlang = \"rust\"\n{table}"),
+        );
+    }
+
+    /// `deps` lands under the domain's `[dependencies]`; `tail` is raw TOML after it.
+    fn domain_deps(&self, deps: &str, tail: &str) {
+        self.write(
+            "ws/domain/Cargo.toml",
+            &format!("{DOMAIN_TOML}{deps}{tail}"),
+        );
+    }
+
+    fn run(&self) -> (Option<i32>, String, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_paula"))
+            .args(["arch", "rust", "--root"])
+            .arg(&self.dir)
+            .env("CARGO_NET_OFFLINE", "true")
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+}
+
+fn assert_contains(text: &str, needle: &str) {
+    assert!(text.contains(needle), "expected `{needle}` in:\n{text}");
+}
+
+#[test]
+fn fails_without_a_declared_core() {
+    let repo = Repo::new("undeclared", "");
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(&err, "no core declared");
+    assert_contains(
+        &err,
+        &format!("{}:", Path::new(&repo.dir).join("paula.toml").display()),
+    );
+    assert_contains(&err, "[module.hexagonal]");
+
+    fs::remove_file(repo.dir.join("paula.toml")).unwrap();
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(&err, "no core declared");
+}
+
+#[test]
+fn fails_on_a_forbidden_crate_behind_an_optional_renamed_dependency() {
+    let repo = Repo::new("optional", CORE);
+    repo.domain_deps(
+        "db = { package = \"sqlx\", path = \"../vendor/sqlx\", optional = true }\n",
+        "",
+    );
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(
+        &err,
+        "domain reaches sqlx, an infrastructure crate: domain → sqlx",
+    );
+    // Transitive: the wrapper is not forbidden, what it pulls in is.
+    repo.domain_deps(
+        "store = { package = \"orm\", path = \"../vendor/orm\", optional = true }\n",
+        "",
+    );
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(
+        &err,
+        "domain reaches sqlx, an infrastructure crate: domain → orm → sqlx",
+    );
+}
+
+#[test]
+fn fails_when_core_depends_on_an_adapter_member() {
+    let repo = Repo::new("adapter", CORE);
+    // The adapter stops depending on the domain, else cargo refuses the cycle.
+    repo.write(
+        "ws/adapter/Cargo.toml",
+        &ADAPTER_TOML.replace("domain = { path = \"../domain\" }\n", ""),
+    );
+    repo.domain_deps("adapter = { path = \"../adapter\" }\n", "");
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(&err, "domain reaches adapter, a non-core workspace member");
+}
+
+#[test]
+fn passes_a_clean_core_with_a_dev_dependency_on_an_adapter() {
+    let repo = Repo::new("dev", CORE);
+    repo.domain_deps(
+        "",
+        "\n[dev-dependencies]\nadapter = { path = \"../adapter\" }\n",
+    );
+    let (code, out, err) = repo.run();
+    assert_eq!(code, Some(0), "{err}");
+    assert_contains(
+        &out,
+        "arch rust: ws: core domain — no infrastructure crate, no adapter member",
+    );
+}
+
+#[test]
+fn passes_a_clean_core_when_an_adapter_enables_a_feature_that_pulls_a_forbidden_crate() {
+    let repo = Repo::new("unify", CORE);
+    // One workspace graph would unify `lib/db` into the domain's view of lib.
+    repo.domain_deps("lib = { path = \"../vendor/lib\" }\n", "");
+    repo.write(
+        "ws/adapter/Cargo.toml",
+        &format!("{ADAPTER_TOML}lib = {{ path = \"../vendor/lib\", features = [\"db\"] }}\n"),
+    );
+    let (code, out, err) = repo.run();
+    assert_eq!(code, Some(0), "{err}");
+    assert_contains(&out, "core domain — no infrastructure crate");
+}
+
+#[test]
+fn passes_a_declared_wire_feature_that_pulls_serde_json() {
+    let repo = Repo::new("wire", CORE);
+    let utoipa = "utoipa = { path = \"../vendor/utoipa\", optional = true }\n";
+    repo.domain_deps(utoipa, "\n[features]\nopenapi = [\"dep:utoipa\"]\n");
+    // Undeclared, the feature is on like any other, and its serde_json is caught.
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(
+        &err,
+        "domain reaches serde_json, an infrastructure crate: domain → utoipa → serde_json",
+    );
+    repo.hexagonal("core = [\"domain\"]\nwire-features = [\"openapi\"]\n");
+    let (code, out, err) = repo.run();
+    assert_eq!(code, Some(0), "{err}");
+    assert_contains(&out, "wire features openapi off");
+    // Neither `default` nor an umbrella feature turns it back on.
+    repo.domain_deps(
+        utoipa,
+        "\n[features]\ndefault = [\"full\"]\nfull = [\"openapi\"]\nopenapi = [\"dep:utoipa\"]\n",
+    );
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(0), "{err}");
+}
+
+#[test]
+fn fails_on_a_forbidden_crate_behind_a_build_dependency() {
+    let repo = Repo::new("build", CORE);
+    repo.domain_deps(
+        "",
+        "\n[build-dependencies]\nstore = { package = \"orm\", path = \"../vendor/orm\" }\n",
+    );
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(
+        &err,
+        "domain reaches sqlx, an infrastructure crate: domain → orm → sqlx",
+    );
+}
+
+#[test]
+fn fails_when_the_core_or_a_wire_feature_names_nothing() {
+    let repo = Repo::new("typo", "core = [\"domian\"]\n");
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(
+        &err,
+        "core names domian, not a workspace member (members: adapter, domain)",
+    );
+    repo.hexagonal("core = [\"domain\"]\nwire-features = [\"opnapi\"]\n");
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(
+        &err,
+        "wire-features names opnapi, a feature of no core member",
+    );
+}
+
+#[test]
+fn cannot_answer_when_cargo_fails() {
+    let repo = Repo::new("broken", CORE);
+    repo.write("ws/Cargo.toml", "[workspace\n");
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(2), "{err}");
+    assert_contains(&err, "`cargo tree` failed in");
+}
+
+#[test]
+fn forbid_extend_adds_to_the_built_in_list() {
+    let repo = Repo::new(
+        "extend",
+        "core = [\"domain\"]\nforbid = { extend = [\"lib\"] }\n",
+    );
+    repo.domain_deps("lib = { path = \"../vendor/lib\" }\n", "");
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(
+        &err,
+        "domain reaches lib, an infrastructure crate: domain → lib",
+    );
+    // It extends, never replaces: the built-in sqlx is still caught.
+    repo.domain_deps(
+        "store = { package = \"orm\", path = \"../vendor/orm\" }\n",
+        "",
+    );
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(
+        &err,
+        "domain reaches sqlx, an infrastructure crate: domain → orm → sqlx",
+    );
+}
+
+#[test]
+fn an_exception_tolerates_a_forbidden_edge_and_shows_it() {
+    let repo = Repo::new(
+        "exception",
+        "core = [\"domain\"]\n\n[[module.hexagonal.exception]]\nfrom = \"domain\"\nto = \"serde_json\"\nreason = \"tracked in #1\"\n",
+    );
+    repo.domain_deps("utoipa = { path = \"../vendor/utoipa\" }\n", "");
+    let (code, out, err) = repo.run();
+    assert_eq!(code, Some(0), "{err}");
+    assert_contains(
+        &out,
+        "tolerated: domain reaches serde_json: domain → utoipa → serde_json (reason: tracked in #1)",
+    );
+    assert_contains(
+        &out,
+        "core domain — no infrastructure crate, no adapter member",
+    );
+}
+
+#[test]
+fn a_stale_exception_fails() {
+    let repo = Repo::new(
+        "stale",
+        "core = [\"domain\"]\n\n[[module.hexagonal.exception]]\nfrom = \"domain\"\nto = \"serde_json\"\nreason = \"gone since #2\"\n",
+    );
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(&err, "stale exception domain -> serde_json");
+}
+
+#[test]
+fn an_exception_never_tolerates_an_adapter_member() {
+    let repo = Repo::new(
+        "adapter-exception",
+        "core = [\"domain\"]\n\n[[module.hexagonal.exception]]\nfrom = \"domain\"\nto = \"adapter\"\nreason = \"shortcut\"\n",
+    );
+    repo.write(
+        "ws/adapter/Cargo.toml",
+        &ADAPTER_TOML.replace("domain = { path = \"../domain\" }\n", ""),
+    );
+    repo.domain_deps("adapter = { path = \"../adapter\" }\n", "");
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(&err, "domain reaches adapter, a non-core workspace member");
+    assert_contains(&err, "stale exception domain -> adapter");
+}

@@ -1,0 +1,9 @@
+# paula declares itself: every ported check runs on this repository (`just self`).
+version = 1
+
+[[module]]
+path = "."
+lang = "rust"
+
+[module.hexagonal]
+core = ["paula"]

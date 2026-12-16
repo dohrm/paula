@@ -39,8 +39,8 @@ forbid = { extend = ["redis"] }   # extends the built-in list, never replaces it
 
 [[module.hexagonal.exception]]
 from = "domain"
-to = "uuid"
-reason = "IDs serialize at the edge; tracked in #142"   # refused without a reason
+to = "serde_json"
+reason = "legacy JSON column; tracked in #142"   # refused without a reason
 ```
 
 ## Commands
@@ -50,7 +50,16 @@ reason = "IDs serialize at the edge; tracked in #142"   # refused without a reas
 | `paula config check` | available |
 | `paula adr check` | V0, ported from claude-rules `adr-check.mjs` |
 | `paula docs check` | V0, ported from `docs-check.mjs` + `experience-check.mjs` |
-| `paula arch rust` | V0, ported from `hexagonal-check.mjs` |
+| `paula arch rust` | available, ported from `hexagonal-check.mjs` |
+
+`paula arch rust` resolves each `core` package of a `lang = "rust"` module with a
+`[module.hexagonal]` table alone (`cargo tree -p`, run in the module `path`), every
+feature on except `wire-features`, over normal and build edges (dev-dependencies are
+out), and fails when it reaches a forbidden crate (built-in list plus
+`forbid.extend`) or a non-core workspace member. An `exception` tolerates one
+`from` core package → `to` forbidden crate edge and is printed with its reason; an
+exception that matches nothing fails, so a hole never outlives its cause. No such
+module declared fails too: a green that checked nothing is a lie.
 
 Each V0 port uses the claude-rules script as its oracle: same fixtures, same verdict.
 
