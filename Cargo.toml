@@ -1,0 +1,13 @@
+[package]
+name = "paula"
+version = "0.1.0"
+edition = "2024"
+description = "Deterministic architecture checks: ADRs, living docs, hexagonal boundaries."
+repository = "https://github.com/dohrm/paula"
+publish = false  # until the license is chosen
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.21"
+toml = "1.2.3"
