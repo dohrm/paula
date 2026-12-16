@@ -122,3 +122,63 @@ fn absent_file_means_conventions() {
     assert!(load(&dir).unwrap().is_none());
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_adr_table_takes_the_oracle_defaults() {
+    let adr = parse_str("version = 1").unwrap().adr;
+    assert_eq!(adr.unit_ceiling, None);
+    assert_eq!(adr.external_prefixes, ["shared", "enterprise"]);
+    assert!(adr.reference_exclude.is_empty());
+}
+
+#[test]
+fn the_adr_budget_and_scan_settings_parse() {
+    let adr = parse_str(
+        "version = 1\n[adr]\nunit-ceiling = 900\nexternal-prefixes = [\"org\"]\nreference-exclude = [\"./fixtures/\"]",
+    )
+    .unwrap()
+    .adr;
+    assert_eq!(adr.unit_ceiling, Some(UnitCeiling::Words(900)));
+    assert_eq!(adr.external_prefixes, ["org"]);
+    assert_eq!(adr.reference_prefixes(), ["fixtures"]);
+    let none = parse_str("version = 1\n[adr]\nunit-ceiling = \"none\"").unwrap();
+    assert_eq!(none.adr.unit_ceiling, Some(UnitCeiling::Unlimited));
+}
+
+#[test]
+fn a_unit_ceiling_must_be_positive_or_none() {
+    for bad in ["0", "-3", "\"big\"", "1.5"] {
+        let err = parse_str(&format!("version = 1\n[adr]\nunit-ceiling = {bad}")).unwrap_err();
+        assert!(matches!(err, ConfigError::Syntax { .. }), "{bad}: {err}");
+    }
+}
+
+#[test]
+fn a_reference_exclude_entry_stays_below_the_root() {
+    for (raw, normalized) in [
+        ("./fixtures/", Some("fixtures")),
+        ("a/../b", Some("b")),
+        ("a\\b", Some("a/b")),
+    ] {
+        assert_eq!(normalize_prefix(raw).as_deref(), normalized, "{raw}");
+    }
+    for raw in ["../x", "..\\x", "fixtures/..", ".", "./", "/abs", "C:\\x"] {
+        assert_eq!(normalize_prefix(raw), None, "{raw}");
+    }
+    let err = parse_str("version = 1\n[adr]\nreference-exclude = [\"../x\"]").unwrap_err();
+    assert!(
+        matches!(err, ConfigError::ReferenceExcludeOutsideRepo { .. }),
+        "{err}"
+    );
+    let err = parse_str("version = 1\n[adr]\nexternal-prefixes = [\"\"]").unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ConfigError::EmptyAdrEntry {
+                key: "external-prefixes",
+                ..
+            }
+        ),
+        "{err}"
+    );
+}

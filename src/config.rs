@@ -31,11 +31,38 @@ pub struct Config {
 pub struct Adr {
     #[serde(default = "Adr::default_dir")]
     pub dir: PathBuf,
+    /// Words per record before the budget warns. Absent: [`Adr::DEFAULT_UNIT_CEILING`].
+    #[serde(default)]
+    pub unit_ceiling: Option<UnitCeiling>,
+    /// Words that qualify `ADR-NNNN` as another repository's record (`shared ADR-0042`).
+    /// Replaces the defaults; it does not extend them.
+    #[serde(default = "Adr::default_external_prefixes")]
+    pub external_prefixes: Vec<String>,
+    /// Repo-relative path prefixes the dangling-reference scan skips.
+    #[serde(default)]
+    pub reference_exclude: Vec<String>,
 }
 
 impl Adr {
+    /// One decision, one screen.
+    pub const DEFAULT_UNIT_CEILING: u32 = 600;
+
     fn default_dir() -> PathBuf {
         PathBuf::from("docs/adr")
+    }
+
+    fn default_external_prefixes() -> Vec<String> {
+        vec!["shared".to_owned(), "enterprise".to_owned()]
+    }
+
+    /// The `reference-exclude` entries as git pathspecs. Entries that fail
+    /// [`normalize_prefix`] are refused by [`parse`], so none is dropped here
+    /// from a parsed declaration.
+    pub fn reference_prefixes(&self) -> Vec<String> {
+        self.reference_exclude
+            .iter()
+            .filter_map(|p| normalize_prefix(p))
+            .collect()
     }
 }
 
@@ -43,7 +70,69 @@ impl Default for Adr {
     fn default() -> Self {
         Self {
             dir: Self::default_dir(),
+            unit_ceiling: None,
+            external_prefixes: Self::default_external_prefixes(),
+            reference_exclude: Vec::new(),
         }
+    }
+}
+
+/// `unit-ceiling = 900`, or `unit-ceiling = "none"` for no ceiling at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "toml::Value")]
+pub enum UnitCeiling {
+    Words(u32),
+    Unlimited,
+}
+
+impl TryFrom<toml::Value> for UnitCeiling {
+    type Error = String;
+
+    fn try_from(value: toml::Value) -> Result<Self, Self::Error> {
+        match &value {
+            toml::Value::Integer(n) if *n > 0 => u32::try_from(*n)
+                .map(Self::Words)
+                .map_err(|_| format!("`unit-ceiling` is too large: {n}")),
+            toml::Value::String(s) if s == "none" => Ok(Self::Unlimited),
+            _ => Err(format!(
+                "`unit-ceiling` must be a positive integer, or \"none\" for no ceiling; got {value}"
+            )),
+        }
+    }
+}
+
+impl std::fmt::Display for UnitCeiling {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Words(n) => write!(f, "{n}"),
+            Self::Unlimited => write!(f, "\"none\""),
+        }
+    }
+}
+
+/// A repo-relative path prefix, normalised the POSIX way (`./fixtures/` → `fixtures`).
+/// `None` when it is absolute, empty after normalisation (`.` would exclude the whole
+/// repository: the scan off, without a word) or climbs above the root.
+pub fn normalize_prefix(raw: &str) -> Option<String> {
+    let slashed = raw.replace('\\', "/");
+    let drive = raw.as_bytes().get(1) == Some(&b':');
+    if slashed.starts_with('/') || drive {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in slashed.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
     }
 }
 
@@ -108,6 +197,12 @@ pub enum ConfigError {
     MissingVersion { path: PathBuf },
     #[error("{path}: version {found} is not supported; this paula reads version {VERSION}")]
     UnsupportedVersion { path: PathBuf, found: String },
+    #[error("{path}: `adr.{key}` holds an empty entry; remove it")]
+    EmptyAdrEntry { path: PathBuf, key: &'static str },
+    #[error(
+        "{path}: `adr.reference-exclude` entries are repo-relative path prefixes below the root; got \"{entry}\""
+    )]
+    ReferenceExcludeOutsideRepo { path: PathBuf, entry: String },
     #[error("{path}: module `{module}`: `hexagonal.core` is empty; name the core package(s)")]
     EmptyCore { path: PathBuf, module: PathBuf },
     #[error("{path}: module `{module}`: exception `{from}` -> `{to}` has no reason")]
@@ -158,6 +253,7 @@ pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
 }
 
 fn validate(config: &Config, path: &Path) -> Result<(), ConfigError> {
+    validate_adr(&config.adr, path)?;
     for module in &config.modules {
         let Some(hex) = &module.hexagonal else {
             continue;
@@ -178,6 +274,30 @@ fn validate(config: &Config, path: &Path) -> Result<(), ConfigError> {
         }
     }
     Ok(())
+}
+
+fn validate_adr(adr: &Adr, path: &Path) -> Result<(), ConfigError> {
+    let empty = |key| ConfigError::EmptyAdrEntry {
+        path: path.to_path_buf(),
+        key,
+    };
+    if adr.external_prefixes.iter().any(|p| p.trim().is_empty()) {
+        return Err(empty("external-prefixes"));
+    }
+    if adr.reference_exclude.iter().any(|p| p.trim().is_empty()) {
+        return Err(empty("reference-exclude"));
+    }
+    match adr
+        .reference_exclude
+        .iter()
+        .find(|p| normalize_prefix(p).is_none())
+    {
+        Some(entry) => Err(ConfigError::ReferenceExcludeOutsideRepo {
+            path: path.to_path_buf(),
+            entry: entry.clone(),
+        }),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
