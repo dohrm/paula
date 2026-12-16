@@ -3,7 +3,7 @@ version = 1
 
 [adr]
 # Test fixtures cite records that exist only inside their temp repositories.
-reference-exclude = ["tests/"]
+reference-exclude = ["tests/", "src/adr/references/tests.rs"]
 
 [[module]]
 path = "."
