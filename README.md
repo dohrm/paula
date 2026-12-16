@@ -27,6 +27,9 @@ version = 1
 
 [adr]
 dir = "docs/adr"
+unit-ceiling = 600                       # words per record before a warning; "none" lifts it
+external-prefixes = ["shared", "enterprise"]   # `shared ADR-0042` names another repo's record
+reference-exclude = []                   # repo-relative paths the dangling scan skips
 
 [[module]]
 path = "apps/api"
@@ -48,7 +51,8 @@ reason = "legacy JSON column; tracked in #142"   # refused without a reason
 | Command | Status |
 |---|---|
 | `paula config check` | available |
-| `paula adr check` | V0, ported from claude-rules `adr-check.mjs` |
+| `paula adr check [--strict]` | available, ported from claude-rules `adr-check.mjs` |
+| `paula adr retired [NNNN]` | available: records deleted from the corpus, read from git history |
 | `paula docs check` | V0, ported from `docs-check.mjs` + `experience-check.mjs` |
 | `paula arch rust` | available, ported from `hexagonal-check.mjs` |
 

@@ -1,6 +1,10 @@
 # paula declares itself: every ported check runs on this repository (`just self`).
 version = 1
 
+[adr]
+# Test fixtures cite records that exist only inside their temp repositories.
+reference-exclude = ["tests/"]
+
 [[module]]
 path = "."
 lang = "rust"

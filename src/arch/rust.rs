@@ -88,14 +88,13 @@ impl ArchError {
     /// A declaration to fix is a violation; a tool or file that cannot be read is not.
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Config(ConfigError::Read { .. })
-            | Self::Cargo { .. }
-            | Self::ReadManifest { .. }
-            | Self::ParseManifest { .. } => exit::CANNOT_ANSWER,
-            Self::Config(_)
-            | Self::NoDeclaration { .. }
-            | Self::UnknownCore { .. }
-            | Self::StrayWire { .. } => exit::VIOLATION,
+            Self::Config(e) => e.exit_code(),
+            Self::Cargo { .. } | Self::ReadManifest { .. } | Self::ParseManifest { .. } => {
+                exit::CANNOT_ANSWER
+            }
+            Self::NoDeclaration { .. } | Self::UnknownCore { .. } | Self::StrayWire { .. } => {
+                exit::VIOLATION
+            }
         }
     }
 }

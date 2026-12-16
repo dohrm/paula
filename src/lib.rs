@@ -3,6 +3,7 @@
 //! The binary only parses arguments; every behaviour lives here so `tests/it`
 //! exercises the same code through the public API or the built binary.
 
+pub mod adr;
 pub mod arch;
 pub mod config;
 
