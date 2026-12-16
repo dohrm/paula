@@ -343,6 +343,19 @@ fn a_status_moved_without_a_commit_fails_and_prose_or_a_withdrawal_does_not() {
 }
 
 #[test]
+fn a_crlf_work_tree_copy_of_a_committed_record_is_not_a_status_change() {
+    let f = Fixture::new();
+    let accepted = RECORD.replace("Proposed", "Accepted");
+    f.write("docs/adr/0001-x.md", &accepted);
+    f.commit_base();
+    // Same content, CRLF line endings: what a Windows checkout or editor leaves.
+    f.write("docs/adr/0001-x.md", &accepted.replace('\n', "\r\n"));
+    let r = f.check(true);
+    assert_eq!(r.code, Some(0), "{}", r.out);
+    assert_lacks(&r, "the status line changed");
+}
+
+#[test]
 fn no_record_and_no_reference_is_clean() {
     let f = Fixture::new();
     f.write("docs/adr/README.md", "Records go here.\n");
@@ -480,6 +493,28 @@ fn a_tracked_file_that_cannot_be_read_is_named_never_a_clean_scan() {
         "{}",
         r.stderr
     );
+}
+
+/// A tracked file whose name is not UTF-8 is still scanned. Linux filesystems accept
+/// such a name; macOS APFS refuses it, so there the test has nothing to set up and
+/// returns early — it runs for real in CI (ubuntu).
+#[cfg(unix)]
+#[test]
+fn a_tracked_file_with_a_non_utf8_name_is_scanned() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let f = Fixture::new();
+    f.write("docs/adr/0001-x.md", RECORD);
+    let name = OsStr::from_bytes(b"f\xff.md");
+    if fs::write(f.dir.join(name), "ADR-0099\n").is_err() {
+        eprintln!("this filesystem refuses non-UTF-8 file names: nothing to test here");
+        return;
+    }
+    f.commit_base();
+    let r = f.check(true);
+    assert_eq!(r.code, Some(1), "{}", r.out);
+    assert_has(&r, "1 dangling reference");
+    assert_has(&r, ":1 — ADR-0099");
 }
 
 #[test]

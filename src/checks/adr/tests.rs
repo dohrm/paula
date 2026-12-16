@@ -28,6 +28,10 @@ fn status_lines_are_compared_and_prose_is_not() {
         status_lines("# x\n- **Status**: Proposed\n\nmore prose\n")
     );
     assert!(status_lines(" - **Status**: Accepted\n").is_empty());
+    assert_eq!(
+        status_lines(head),
+        status_lines(&head.replace('\n', "\r\n"))
+    );
 }
 
 #[test]

@@ -29,7 +29,7 @@ use regex::Regex;
 use crate::config::{self, Adr, AdrDefaults, ConfigError, UnitCeiling};
 use crate::report::{Report, exit};
 use crate::support::git::{self, Discovered, GitError, Head};
-use crate::support::{markdown, paths};
+use crate::support::{markdown, paths, text};
 
 mod references;
 mod retired;
@@ -423,9 +423,10 @@ fn status_problem(
 
 /// Every status line, in order: what a diff against HEAD would show as added or
 /// removed when it differs. Only the status line is compared, so amending the prose
-/// of an accepted record stays green.
+/// of an accepted record stays green; so does a copy whose only change is its line
+/// endings ([`text::LINE_ENDINGS`]), on either side.
 fn status_lines(text: &str) -> Vec<&str> {
-    text.split('\n')
+    text::lines(text)
         .filter(|line| {
             line.strip_prefix('-')
                 .is_some_and(|rest| rest.trim_start().starts_with("**Status**:"))

@@ -22,6 +22,8 @@ pub enum GitError {
     Head { what: &'static str, why: String },
     #[error("{what} failed (git ls-files): cannot read the index: {why}")]
     Index { what: &'static str, why: String },
+    #[error("{what} failed (git ls-files): {path}: a tracked path this platform cannot represent")]
+    UnrepresentablePath { what: &'static str, path: String },
     #[error("{what} failed (git show): cannot read {path} at HEAD: {why}")]
     Show {
         what: &'static str,
@@ -48,7 +50,10 @@ pub enum Head {
 
 /// A path the index tracks, repo-root-relative with forward slashes.
 pub struct Tracked {
+    /// For messages and prefix matching: invalid UTF-8 shows as U+FFFD.
     pub path: String,
+    /// For the filesystem: the exact bytes git stores, as a native path.
+    pub native: PathBuf,
     /// A regular file (executable or not): not a symlink, nor a submodule.
     pub is_file: bool,
 }
@@ -169,16 +174,29 @@ impl Repo {
         })?;
         let mut out: Vec<Tracked> = Vec::with_capacity(index.entries().len());
         for entry in index.entries() {
-            let path = entry.path(&index).to_str_lossy().into_owned();
+            let raw = entry.path(&index);
+            let path = raw.to_str_lossy().into_owned();
+            // Never read through the lossy spelling: that file does not exist, and a
+            // skipped read is a false clean.
+            let native = gix::path::from_bstr(raw)
+                .map_err(|_| GitError::UnrepresentablePath {
+                    what,
+                    path: path.clone(),
+                })?
+                .into_owned();
             // A conflicted path has one entry per stage.
-            if out.last().is_some_and(|t| t.path == path) {
+            if out.last().is_some_and(|t| t.native == native) {
                 continue;
             }
             let is_file = matches!(
                 entry.mode,
                 gix::index::entry::Mode::FILE | gix::index::entry::Mode::FILE_EXECUTABLE
             );
-            out.push(Tracked { path, is_file });
+            out.push(Tracked {
+                path,
+                native,
+                is_file,
+            });
         }
         Ok(out)
     }

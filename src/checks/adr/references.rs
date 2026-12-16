@@ -197,7 +197,7 @@ fn candidate_lines(
         if changelog || skipped.iter().any(|p| under(&file.path, p)) {
             continue;
         }
-        let path = repo.top().join(&file.path);
+        let path = repo.top().join(&file.native);
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
