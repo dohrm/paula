@@ -86,9 +86,14 @@ pub struct Repo {
 
 const OBJECT_CACHE_BYTES: usize = 4 * 1024 * 1024;
 
-/// Discovers the repository holding `cwd`, honouring `GIT_DIR` and
-/// `GIT_CEILING_DIRECTORIES` as git does. Only "found nothing" is
-/// [`Discovered::NotARepository`]: a broken `.git` or an untrusted repository is an error.
+/// Discovers the repository holding `cwd`, honouring `GIT_DIR`, `GIT_CEILING_DIRECTORIES`
+/// and the filesystem boundary as git does. Only "found nothing" is
+/// [`Discovered::NotARepository`]: a broken `.git` is an error.
+///
+/// A repository someone else owns opens at reduced trust, where git would refuse it
+/// ("dubious ownership") without `safe.directory`. For a read-only check that is the
+/// better answer (CI containers often mismatch owners), with one cost: gix then ignores
+/// the repository's own config, `core.worktree` included, and caps an object at 16 MiB.
 pub fn open(cwd: &Path, what: &'static str) -> Result<Discovered, GitError> {
     let failed = |why: String| GitError::Open { what, why };
     let options = upwards::Options {
@@ -103,7 +108,7 @@ pub fn open(cwd: &Path, what: &'static str) -> Result<Discovered, GitError> {
     ) {
         Ok(repo) => repo,
         Err(e) if not_a_repository(&e) => {
-            return match broken_dot_git(cwd) {
+            return match broken_dot_git(cwd, fs_boundary(&e)) {
                 Some(dot_git) => Err(failed(format!(
                     "{}: not a git repository",
                     dot_git.display()
@@ -135,11 +140,25 @@ fn not_a_repository(e: &gix::Error) -> bool {
     })
 }
 
-/// A `.git` between `start` and the ceiling that discovery skipped: gix searches on past
-/// one that does not open, where git stops and fails. Such a directory is not "outside
-/// a repository", it is a repository that cannot be read.
-fn broken_dot_git(start: &Path) -> Option<PathBuf> {
+/// Where discovery stopped at a filesystem boundary: the first directory on another
+/// device, which neither gix nor git probes. gix applies `GIT_DISCOVERY_ACROSS_FILESYSTEM`
+/// before it gets there, so its verdict is the one to reuse.
+fn fs_boundary(e: &gix::Error) -> Option<&Path> {
+    // The enum is `#[non_exhaustive]`: only this variant carries a boundary.
+    let upwards::Error::NoGitRepositoryWithinFs { limit, .. } =
+        e.downcast_any_ref::<upwards::Error>()?
+    else {
+        return None;
+    };
+    Some(limit)
+}
+
+/// A `.git` between `start` and the ceiling or the filesystem boundary that discovery
+/// skipped: gix searches on past one that does not open, where git stops and fails.
+/// Such a directory is not "outside a repository", it is a repository that cannot be read.
+fn broken_dot_git(start: &Path, fs_boundary: Option<&Path>) -> Option<PathBuf> {
     let start = fs::canonicalize(start).ok()?;
+    let boundary = fs_boundary.map(|b| fs::canonicalize(b).unwrap_or_else(|_| b.to_owned()));
     let ceilings: Vec<PathBuf> = env::var_os("GIT_CEILING_DIRECTORIES")
         .map(|v| {
             env::split_paths(&v)
@@ -149,7 +168,7 @@ fn broken_dot_git(start: &Path) -> Option<PathBuf> {
         .unwrap_or_default();
     start
         .ancestors()
-        .take_while(|dir| !ceilings.iter().any(|c| c == dir))
+        .take_while(|dir| !ceilings.iter().any(|c| c == dir) && boundary.as_deref() != Some(dir))
         .map(|dir| dir.join(".git"))
         .find(|dot_git| dot_git.symlink_metadata().is_ok())
 }
@@ -214,13 +233,14 @@ impl Repo {
     }
 
     /// `true` when the index tracks `path` (repo-root-relative), as
-    /// `git ls-files --error-unmatch` answers it. No index yet: nothing is tracked.
+    /// `git ls-files --error-unmatch` answers it: an entry at any stage, so a conflicted
+    /// path with no "ours" version (deleted by us) is tracked. No index yet: nothing is.
     pub fn is_tracked(&self, path: &str, what: &'static str) -> Result<bool, GitError> {
         let index = self.repo.index_or_empty().map_err(|e| GitError::Index {
             what,
             why: e.to_string(),
         })?;
-        Ok(index.entry_by_path(path.as_bytes().as_bstr()).is_some())
+        Ok(index.entry_index_by_path(path.as_bytes().as_bstr()).is_ok())
     }
 
     /// `path`'s content at `HEAD`; `None` when `HEAD` has no such file.
@@ -373,3 +393,6 @@ fn short_date(time: Result<gix::date::Time, gix::Error>) -> String {
         |t| t.format_or_unix(gix::date::time::format::SHORT),
     )
 }
+
+#[cfg(test)]
+mod tests;

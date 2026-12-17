@@ -52,7 +52,12 @@ impl Fixture {
 
     /// git with an identity and none of this machine's config, hooks or signing.
     fn git(&self, args: &[&str]) {
-        let out = hermetic(Command::new("git"), &self.dir)
+        let out = self.git_output(args);
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    }
+
+    fn git_output(&self, args: &[&str]) -> std::process::Output {
+        hermetic(Command::new("git"), &self.dir)
             .args(["-c", "init.defaultBranch=main", "-c", "user.name=t"])
             .args([
                 "-c",
@@ -63,8 +68,7 @@ impl Fixture {
             .args(args)
             .current_dir(&self.dir)
             .output()
-            .unwrap();
-        assert!(out.status.success(), "git {args:?}: {out:?}");
+            .unwrap()
     }
 
     fn commit_base(&self) {
@@ -259,6 +263,43 @@ fn a_new_record_must_be_proposed() {
 
     f.write("docs/adr/0001-x.md", RECORD);
     assert_eq!(f.check(true).code, Some(0));
+}
+
+#[test]
+fn a_record_deleted_by_us_in_a_merge_conflict_is_tracked_not_new() {
+    // "Deleted by us": the index holds stages 1 and 3 only, no stage 0 or 2. As
+    // `git ls-files --error-unmatch` the record is tracked; HEAD lacks it, so like
+    // `git diff HEAD` every line, the status line included, reads as added.
+    let f = Fixture::new();
+    f.write("README.md", "x\n");
+    f.write(
+        "docs/adr/0001-x.md",
+        &RECORD.replace("Proposed", "Accepted"),
+    );
+    f.commit_base();
+    f.git(&["checkout", "-q", "-b", "theirs"]);
+    f.write(
+        "docs/adr/0001-x.md",
+        &format!("{}more.\n", RECORD.replace("Proposed", "Accepted")),
+    );
+    f.git(&["commit", "-q", "-am", "edit"]);
+    f.git(&["checkout", "-q", "main"]);
+    f.retire("docs/adr/0001-x.md", "delete");
+    let merge = f.git_output(&["merge", "-q", "theirs"]);
+    assert_eq!(merge.status.code(), Some(1), "{merge:?}");
+    assert_eq!(
+        f.git_stdout(&["ls-files", "--stage", "docs/adr/0001-x.md"])
+            .lines()
+            .count(),
+        2
+    );
+    let r = f.check(false);
+    assert_eq!(r.code, Some(1), "{}", r.out);
+    assert_has(
+        &r,
+        "docs/adr/0001-x.md: the status line changed to 'Accepted' without a commit.",
+    );
+    assert_lacks(&r, "a new ADR must be 'Proposed'");
 }
 
 #[test]
