@@ -25,7 +25,7 @@ use clap::Subcommand;
 use regex::Regex;
 
 use crate::config::ConfigError;
-use crate::report::{Report, exit};
+use crate::report::{Report, exit, see};
 use crate::support::git::{self, Discovered, GitError};
 
 use budget::report_budget;
@@ -53,12 +53,26 @@ pub enum Command {
     },
 }
 
+/// The command names, first word of every top-level line each writes.
+const CHECK: &str = "adr check";
+const RETIRED: &str = "adr retired";
+
+impl Command {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Check { .. } => CHECK,
+            Self::Retired { .. } => RETIRED,
+        }
+    }
+}
+
 pub fn run(root: &Path, command: &Command) -> Report {
     let result = match command {
         Command::Check { strict } => check(root, *strict),
         Command::Retired { id } => retired::retired(root, id.as_deref()),
     };
-    result.unwrap_or_else(|e| Report::stopped(e.exit_code(), e))
+    let name = command.name();
+    result.unwrap_or_else(|e| Report::stopped(e.exit_code(), format!("{name}: {e}")))
 }
 
 #[allow(
@@ -85,9 +99,9 @@ pub enum AdrError {
     ReadRecord { path: PathBuf, source: io::Error },
     #[error("{path}: cannot resolve the path: {source}")]
     Resolve { path: PathBuf, source: io::Error },
-    #[error("`retired` takes a record number (NNNN or ADR-NNNN); got \"{got}\"")]
+    #[error("expected a record number (NNNN or ADR-NNNN); got \"{got}\"")]
     RetiredId { got: String },
-    #[error("retired: {dir} is not a directory inside this repository")]
+    #[error("{dir} is not a directory inside this repository")]
     NotACorpusDir { dir: String },
 }
 
@@ -130,7 +144,7 @@ fn check(root: &Path, strict: bool) -> Result<Report, AdrError> {
     }
     let words: usize = records.iter().map(|r| r.words).sum();
     report.say(&format!(
-        "corpus — {} record(s), {words} words, ≈{} tokens.",
+        "{CHECK}: corpus — {} record(s), {words} words, ≈{} tokens.",
         names.len(),
         (words * 135 + 50) / 100
     ));
@@ -147,28 +161,38 @@ fn verdict(
     mut report: Report,
 ) -> Report {
     let problems: Vec<&String> = records.iter().filter_map(|r| r.problem.as_ref()).collect();
-    if !problems.is_empty() {
-        for problem in problems {
-            report.warn(problem);
-        }
-        report.warn("\nSee rules/agent/decisions.md (claude-rules) for the lifecycle.");
-        report.exit = exit::VIOLATION;
-        return report;
+    if problems.is_empty() {
+        let clean = format!("{} decision record(s) in order", records.len());
+        return close(report, &clean, warnings, strict, &corpus.budget_note());
     }
+    for problem in &problems {
+        report.warn(problem);
+    }
+    report.warn(&format!(
+        "\n{CHECK}: {} status problem(s) — an agent proposes, a human accepts: {}",
+        problems.len(),
+        see("adr-lifecycle")
+    ));
+    report.exit = exit::VIOLATION;
+    report
+}
+
+/// The verdict once no status problem stands: `clean`, with the advisory count, or a
+/// failure when `--strict` promotes the warnings.
+fn close(mut report: Report, clean: &str, warnings: usize, strict: bool, note: &str) -> Report {
     if strict && warnings > 0 {
+        report.warn(&format!(
+            "{CHECK}: {warnings} warning(s), failing under --strict."
+        ));
         report.exit = exit::VIOLATION;
         return report;
     }
-    let note = if warnings > 0 {
+    let advisory = if warnings > 0 {
         format!(" ({warnings} advisory warning(s) above)")
     } else {
         String::new()
     };
-    report.say(&format!(
-        "{} decision record(s) in order.{note}{}",
-        records.len(),
-        corpus.budget_note()
-    ));
+    report.say(&format!("{CHECK}: {clean}.{advisory}{note}"));
     report
 }
 
@@ -184,14 +208,16 @@ fn no_records(
     let dangling = references::scan(corpus, git, &[], &mut report)?;
     if !dangling.is_empty() {
         references::report(corpus, &dangling, strict, &mut report);
-        report.exit = if strict { exit::VIOLATION } else { exit::CLEAN };
-        return Ok(report);
     }
     let where_ = if corpus.path.is_dir() {
         format!("no decision records in {}/", corpus.shown)
     } else {
         format!("no {}/ directory", corpus.shown)
     };
-    report.say(&format!("{where_} — nothing to check."));
-    Ok(report)
+    let clean = if dangling.is_empty() {
+        format!("{where_} — nothing to check")
+    } else {
+        where_
+    };
+    Ok(close(report, &clean, dangling.len(), strict, ""))
 }

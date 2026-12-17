@@ -26,7 +26,11 @@ real invariant keeps `#[allow(..., reason = "...")]`).
 - `src/checks/<command>`: one module per command, exposing its clap `Command` and
   `run(root, &Command) -> Report`. A new command is a module there, a variant in
   `src/cli.rs` and one arm in `main`'s match — no trait, no registry.
-- `src/report.rs`: the `Report` every check returns, and the exit codes.
+- `src/report.rs`: the `Report` every check returns, and the exit codes. Every
+  command ends with one verdict line prefixed by its name (`adr check:`): stdout
+  when clean, stderr otherwise, and that stream is written last. A message gives
+  a rule's why by linking its `docs/checks.md` section (`report::see`), never a
+  claude-rules path a consuming repository does not have.
 - `src/config/`: `paula.toml` (schema, load) and `defaults.toml`, the built-in
   defaults — dirs, budgets, ADR statuses and sections, never-scanned paths, forbidden
   crates. Data goes there (every ban or exemption with its `reason`), embedded with

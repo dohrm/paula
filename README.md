@@ -16,6 +16,9 @@ The stable surface is the command names, the exit codes and `paula.toml`.
 | 1 | at least one violation |
 | 2 | cannot answer (unreadable input, a tool that failed) |
 
+Every command ends with one verdict line starting with its name (`adr check: …`).
+Why each rule exists: [docs/checks.md](docs/checks.md).
+
 A repository someone else owns, and no `safe.directory` covers, is refused with exit 2,
 as git refuses it ("dubious ownership").
 

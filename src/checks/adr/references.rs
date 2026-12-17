@@ -16,7 +16,7 @@ use regex::Regex;
 use std::fs;
 use std::io;
 
-use super::{AdrError, Corpus, locate, pattern};
+use super::{AdrError, CHECK, Corpus, locate, pattern};
 use crate::config;
 use crate::report::Report;
 use crate::support::git::{self, Discovered};
@@ -53,7 +53,9 @@ pub(super) fn scan(
     report: &mut Report,
 ) -> Result<Vec<String>, AdrError> {
     let Discovered::Found(repo) = git else {
-        report.say("not a git repository — reference scan skipped.");
+        report.say(&format!(
+            "{CHECK}: not a git repository — reference scan skipped."
+        ));
         return Ok(Vec::new());
     };
     let located = locate(corpus, repo)?;
@@ -249,7 +251,7 @@ fn unscanned_prefixes(
 pub(super) fn report(corpus: &Corpus, found: &[String], strict: bool, report: &mut Report) {
     let label = if strict { "error" } else { "warning" };
     report.warn(&format!(
-        "{label}: {} dangling reference(s) to a record not in {}/:",
+        "{CHECK} {label}: {} dangling reference(s) to a record not in {}/:",
         found.len(),
         corpus.shown
     ));

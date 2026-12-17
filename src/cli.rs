@@ -32,3 +32,15 @@ pub enum Command {
     #[command(subcommand)]
     Docs(docs::Command),
 }
+
+impl Command {
+    /// The name every line of the command's verdict starts with.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Config(c) => c.name(),
+            Self::Adr(c) => c.name(),
+            Self::Arch(c) => c.name(),
+            Self::Docs(c) => c.name(),
+        }
+    }
+}

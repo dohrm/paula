@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use clap::Subcommand;
 
 use crate::config::{self, Budget, ConfigError, DocBudgets, DocDefaults, Docs, DocsDefaults};
-use crate::report::{Report, exit};
+use crate::report::{Report, exit, see};
 use crate::support::markdown;
 use crate::support::paths::{normalize, parent};
 
@@ -54,10 +54,20 @@ impl DocsError {
     }
 }
 
+const NAME: &str = "docs check";
+
+impl Command {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Check { .. } => NAME,
+        }
+    }
+}
+
 pub fn run(root: &Path, command: &Command) -> Report {
     match command {
         Command::Check { strict } => check(root, *strict)
-            .unwrap_or_else(|e| Report::stopped(e.exit_code(), format!("docs check: {e}"))),
+            .unwrap_or_else(|e| Report::stopped(e.exit_code(), format!("{NAME}: {e}"))),
     }
 }
 
@@ -71,7 +81,7 @@ fn check(root: &Path, strict: bool) -> Result<Report, DocsError> {
     if !root_dir.is_dir(&docs.dir) {
         let mut report = Report::default();
         report.say(&format!(
-            "docs check: no {}/ directory — nothing to check.",
+            "{NAME}: no {}/ directory — nothing to check.",
             docs.dir.display()
         ));
         return Ok(report);
@@ -480,10 +490,18 @@ fn render(docs: &Docs, found: &Findings, strict: bool) -> Report {
             stderr.push_str(problem);
             stderr.push('\n');
         }
-        stderr.push_str("\nSee rules/product/documents.md — an index and its units must agree.\n");
+        stderr.push_str(&format!(
+            "\n{NAME}: {} structural problem(s) — {}\n",
+            found.problems.len(),
+            see("document-structure")
+        ));
         return failed(stderr);
     }
     if strict && !found.warnings.is_empty() {
+        stderr.push_str(&format!(
+            "{NAME}: {} budget warning(s), failing under --strict.\n",
+            found.warnings.len()
+        ));
         return failed(stderr);
     }
     let advisory = if found.warnings.is_empty() {
@@ -496,7 +514,7 @@ fn render(docs: &Docs, found: &Findings, strict: bool) -> Report {
         ..Report::default()
     };
     report.say(&format!(
-        "docs check: {}/ in order.{advisory}{note}",
+        "{NAME}: {}/ in order.{advisory}{note}",
         docs.dir.display()
     ));
     report
@@ -519,7 +537,7 @@ fn warnings_text(warnings: &[Warning], strict: bool, note: &str) -> String {
             continue;
         }
         out.push_str(&format!(
-            "docs check {label}: {} × {}:\n",
+            "{NAME} {label}: {} × {}:\n",
             group.len(),
             kind.title()
         ));
@@ -534,7 +552,8 @@ fn warnings_text(warnings: &[Warning], strict: bool, note: &str) -> String {
         " (advisory here — pass --strict to enforce them)."
     };
     out.push_str(&format!(
-        "\nBudgets and shapes: rules/product/documents.md{advisory}{note}\n"
+        "\nBudgets and shapes: {}{advisory}{note}\n",
+        see("document-budgets")
     ));
     out
 }

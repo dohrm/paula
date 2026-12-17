@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{AdrError, Corpus, locate, pattern};
+use super::{AdrError, Corpus, RETIRED, locate, pattern};
 use crate::report::Report;
 use crate::report::exit;
 use crate::support::git::{self, Discovered, Head};
@@ -34,7 +34,9 @@ pub(super) fn retired(root: &Path, id: Option<&str>) -> Result<Report, AdrError>
     let corpus = Corpus::load(root)?;
     let mut report = Report::default();
     let Discovered::Found(repo) = git::open(root, WHAT)? else {
-        report.say("not a git repository — no history to read retired records from.");
+        report.say(&format!(
+            "{RETIRED}: not a git repository — no history to read retired records from."
+        ));
         return Ok(report);
     };
     // History holds repo-root-relative paths: resolve the dir the same way.
@@ -48,11 +50,15 @@ pub(super) fn retired(root: &Path, id: Option<&str>) -> Result<Report, AdrError>
     };
     // A HEAD that cannot be read is an error, never "no commit yet".
     let Head::Born(head) = repo.head(WHAT)? else {
-        report.say("no commit yet — no record has been retired.");
+        report.say(&format!(
+            "{RETIRED}: no commit yet — no record has been retired."
+        ));
         return Ok(report);
     };
     if repo.is_shallow() {
-        report.warn("shallow clone — history is cut, an older retirement may be missing.");
+        report.warn(&format!(
+            "{RETIRED} warning: shallow clone — history is cut, an older retirement may be missing."
+        ));
     }
     let names = corpus.records()?;
     let found = retired_records(&repo, head, &corpus_dir, &names, only.as_deref())?;
@@ -126,7 +132,7 @@ fn show_one(
 ) -> Result<Report, AdrError> {
     if let Some(r) = found.get(id) {
         report.say(&format!(
-            "{} — deleted in {} on {} ({}). Its last version:\n",
+            "{RETIRED}: {} — deleted in {} on {} ({}). Its last version:\n",
             r.file, r.commit, r.date, r.subject
         ));
         report.out.push_str(&r.text);
@@ -134,13 +140,13 @@ fn show_one(
     }
     if let Some(live) = names.iter().find(|n| n.starts_with(&format!("{id}-"))) {
         report.say(&format!(
-            "ADR-{id} is not retired — read {}.",
+            "{RETIRED}: ADR-{id} is not retired — read {}.",
             corpus.shown(live)
         ));
         return Ok(report);
     }
     report.warn(&format!(
-        "no record ADR-{id} was ever deleted from {corpus_dir}/."
+        "{RETIRED}: no record ADR-{id} was ever deleted from {corpus_dir}/."
     ));
     report.exit = exit::VIOLATION;
     Ok(report)
@@ -148,13 +154,11 @@ fn show_one(
 
 fn list(corpus_dir: &str, found: &BTreeMap<String, Retired>, mut report: Report) -> Report {
     if found.is_empty() {
-        report.say(&format!("no record has been retired from {corpus_dir}/."));
+        report.say(&format!(
+            "{RETIRED}: no record has been retired from {corpus_dir}/."
+        ));
         return report;
     }
-    report.say(&format!(
-        "{} retired record(s) — deleted from {corpus_dir}/, kept in git history:",
-        found.len()
-    ));
     for (id, r) in found {
         let base = r.file.rsplit_once('/').map_or(r.file.as_str(), |(_, b)| b);
         let heading = TITLE
@@ -173,6 +177,10 @@ fn list(corpus_dir: &str, found: &BTreeMap<String, Retired>, mut report: Report)
             r.commit, r.date, r.subject
         ));
     }
-    report.say("  Its last version: paula adr retired NNNN.");
+    report.say(&format!(
+        "{RETIRED}: {} retired record(s) — deleted from {corpus_dir}/, kept in git history; \
+         its last version: paula adr retired NNNN.",
+        found.len()
+    ));
     report
 }

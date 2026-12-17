@@ -15,6 +15,14 @@ pub enum Command {
     Rust,
 }
 
+impl Command {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Rust => rust::PREFIX,
+        }
+    }
+}
+
 pub fn run(root: &Path, command: &Command) -> Report {
     match command {
         Command::Rust => rust::run(root),

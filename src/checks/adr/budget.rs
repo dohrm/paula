@@ -6,8 +6,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::corpus::{Corpus, Record};
-use super::pattern;
-use crate::report::Report;
+use super::{CHECK, pattern};
+use crate::report::{Report, see};
 
 static HEADING: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^##[^#].*$"));
 
@@ -33,6 +33,7 @@ pub(super) fn report_budget(
     report: &mut Report,
 ) -> usize {
     let label = if strict { "error" } else { "warning" };
+    let label = format!("{CHECK} {label}");
     let oversized: Vec<_> = names
         .iter()
         .zip(records)
@@ -44,7 +45,7 @@ pub(super) fn report_budget(
         .filter(|(_, r)| !r.invented.is_empty())
         .collect();
     if !oversized.is_empty() {
-        report_oversized(corpus, &oversized, label, report);
+        report_oversized(corpus, &oversized, &label, report);
     }
     if !invented.is_empty() {
         report.warn(&format!("{label}: section(s) outside the canonical set:"));
@@ -63,7 +64,8 @@ pub(super) fn report_budget(
             " (advisory here — pass --strict to enforce the budget)."
         };
         report.warn(&format!(
-            "\nSize and sections: rules/agent/decisions.md{advisory}{}",
+            "\nSize and sections: {}{advisory}{}",
+            see("adr-budget"),
             corpus.budget_note()
         ));
     }

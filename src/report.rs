@@ -14,7 +14,17 @@ pub mod exit {
     pub const CANNOT_ANSWER: u8 = 2;
 }
 
-/// Lines for stdout (verdicts) and stderr (problems, warnings), and the exit code.
+/// Where each rule's why is written down, for a message to point at.
+const CHECKS_DOC: &str = "https://github.com/dohrm/paula/blob/main/docs/checks.md";
+
+/// The link to one section of `docs/checks.md`, by its heading anchor.
+pub fn see(anchor: &str) -> String {
+    format!("{CHECKS_DOC}#{anchor}")
+}
+
+/// Lines for stdout (results) and stderr (problems, warnings), and the exit code.
+/// Every command ends with one verdict line, prefixed by its name: on stdout when
+/// clean, on stderr otherwise — the stream holding it is written last.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub out: String,
@@ -43,5 +53,17 @@ impl Report {
         };
         report.warn(&why.to_string());
         report
+    }
+
+    /// Writes both streams, the one holding the verdict last, so the verdict is the
+    /// last line of a shared terminal and a "warning(s) above" follows its warnings.
+    pub fn emit(&self) {
+        if self.exit == exit::CLEAN {
+            eprint!("{}", self.err);
+            print!("{}", self.out);
+        } else {
+            print!("{}", self.out);
+            eprint!("{}", self.err);
+        }
     }
 }

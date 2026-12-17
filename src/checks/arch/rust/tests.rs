@@ -103,3 +103,11 @@ fn walk_reports_the_path_once_and_nothing_below_a_hit() {
         ]
     );
 }
+
+#[test]
+fn the_root_module_runs_in_the_root_itself() {
+    let root = Path::new("repo");
+    assert_eq!(module_dir(root, Path::new(".")), Path::new("repo"));
+    assert_eq!(module_dir(root, Path::new("./a/")), Path::new("repo/a"));
+    assert_eq!(module_dir(Path::new("."), Path::new(".")), Path::new("."));
+}

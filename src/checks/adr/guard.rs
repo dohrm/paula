@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::corpus::{Corpus, Located, locate};
-use super::{AdrError, pattern};
+use super::{AdrError, CHECK, pattern};
 use crate::report::Report;
 use crate::support::git::{self, Discovered, Head};
 use crate::support::text;
@@ -45,13 +45,17 @@ impl<'a> Guard<'a> {
     pub(super) fn explain(&self, report: &mut Report) {
         match self {
             Self::NoRepository => {
-                report.say("not a git repository, so there is no history to compare against.");
+                report.say(&format!(
+                    "{CHECK}: not a git repository, so there is no history to compare against."
+                ));
                 report.say(
                     "  The guard becomes real once the directory is a repository with a commit.",
                 );
             }
             Self::NoCommit => {
-                report.say("no commit yet, so there is nothing to compare against.");
+                report.say(&format!(
+                    "{CHECK}: no commit yet, so there is nothing to compare against."
+                ));
                 report.say("  The guard becomes real with the repository's first commit.");
             }
             Self::Head { .. } => {}

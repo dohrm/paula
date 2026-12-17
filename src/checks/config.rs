@@ -13,22 +13,33 @@ pub enum Command {
     Check,
 }
 
-pub fn run(root: &Path, command: &Command) -> Report {
-    match command {
-        Command::Check => check(root),
+impl Command {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Check => "config check",
+        }
     }
 }
 
-fn check(root: &Path) -> Report {
+pub fn run(root: &Path, command: &Command) -> Report {
+    match command {
+        Command::Check => check(root, command.name()),
+    }
+}
+
+fn check(root: &Path, name: &str) -> Report {
     let mut report = Report::default();
     match config::load(root) {
         Ok(Some(c)) => report.say(&format!(
-            "{}: valid, {} module(s)",
+            "{name}: {}: valid, {} module(s).",
             config::FILE_NAME,
             c.modules.len()
         )),
-        Ok(None) => report.say(&format!("no {}: conventions apply", config::FILE_NAME)),
-        Err(e) => return Report::stopped(e.exit_code(), e),
+        Ok(None) => report.say(&format!(
+            "{name}: no {} — conventions apply.",
+            config::FILE_NAME
+        )),
+        Err(e) => return Report::stopped(e.exit_code(), format!("{name}: {e}")),
     }
     report
 }

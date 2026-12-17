@@ -14,15 +14,16 @@ pub mod docs;
 /// `Some` when no check can answer: the built-in defaults do not parse (a broken
 /// build), or `--root` names no directory — read as an empty repository, a missing
 /// root would let a check report clean having checked nothing.
-pub fn preflight(root: &Path) -> Option<Report> {
+/// `name` prefixes the message, as it prefixes every command's verdict.
+pub fn preflight(root: &Path, name: &str) -> Option<Report> {
     if let Err(e) = crate::config::builtin() {
-        return Some(Report::stopped(exit::CANNOT_ANSWER, e));
+        return Some(Report::stopped(exit::CANNOT_ANSWER, format!("{name}: {e}")));
     }
     (!root.is_dir()).then(|| {
         Report::stopped(
             exit::CANNOT_ANSWER,
             format!(
-                "{}: not a directory — pass the repository root with --root.",
+                "{name}: {}: not a directory — pass the repository root with --root.",
                 root.display()
             ),
         )

@@ -11,10 +11,9 @@ use cli::{Cli, Command};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let report = checks::preflight(&cli.root).unwrap_or_else(|| dispatch(&cli.root, &cli.command));
-    // Warnings first: a verdict that points at "warning(s) above" must follow them.
-    eprint!("{}", report.err);
-    print!("{}", report.out);
+    let report = checks::preflight(&cli.root, cli.command.name())
+        .unwrap_or_else(|| dispatch(&cli.root, &cli.command));
+    report.emit();
     ExitCode::from(report.exit)
 }
 

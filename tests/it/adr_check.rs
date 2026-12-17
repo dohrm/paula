@@ -707,7 +707,7 @@ fn retired_lists_a_deleted_record_with_its_last_status_and_prints_it_by_number()
     assert_has(&unknown, "no record ADR-0042 was ever deleted");
     let typo = f.paula(&["adr", "retired", "id=0001"]);
     assert_eq!(typo.code, Some(2), "{}", typo.out);
-    assert_has(&typo, "takes a record number");
+    assert_has(&typo, "adr retired: expected a record number");
 }
 
 #[test]
@@ -736,7 +736,7 @@ fn retired_reads_the_corpus_dir_however_it_is_spelled() {
     f.adr_toml("dir = \"docs\"");
     assert_eq!(
         f.paula(&["adr", "retired"]).stdout,
-        "no record has been retired from docs/.\n"
+        "adr retired: no record has been retired from docs/.\n"
     );
     for not_a_corpus in ["..", "docs/adr/0002-new.md"] {
         f.adr_toml(&format!("dir = \"{not_a_corpus}\""));
@@ -759,9 +759,12 @@ fn retired_still_reads_the_archive_once_the_last_record_and_its_dir_are_gone() {
         f.adr_toml(&format!("dir = \"{spelling}\""));
         let r = f.paula(&["adr", "retired"]);
         assert_eq!(r.code, Some(0), "{spelling}: {}", r.out);
-        assert_has(
-            &r,
-            "1 retired record(s) — deleted from docs/adr/, kept in git history:\n  ADR-0001  x\n",
+        assert_has(&r, "  ADR-0001  x\n");
+        assert!(
+            r.stdout
+                .ends_with("adr retired: 1 retired record(s) — deleted from docs/adr/, kept in git history; its last version: paula adr retired NNNN.\n"),
+            "{spelling}: {}",
+            r.out
         );
     }
 }

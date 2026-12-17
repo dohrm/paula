@@ -21,9 +21,11 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{self, ConfigError, Exception, Forbidden, Hexagonal, Lang, Module};
 use crate::report::{Report, exit};
+use crate::support::paths::normalize;
 use crate::support::process;
 
-const PREFIX: &str = "arch rust";
+/// The command name, first word of every line this check writes.
+pub const PREFIX: &str = "arch rust";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ArchError {
@@ -131,8 +133,17 @@ pub fn run(root: &Path) -> Report {
             }
             let failed = modules
                 .iter()
-                .any(|m| !m.violations.is_empty() || !m.stale.is_empty());
-            report.exit = if failed { exit::VIOLATION } else { exit::CLEAN };
+                .filter(|m| !m.violations.is_empty() || !m.stale.is_empty())
+                .count();
+            if failed == 0 {
+                report.say(&format!("{PREFIX}: {} module(s) in order.", modules.len()));
+            } else {
+                report.exit = exit::VIOLATION;
+                report.warn(&format!(
+                    "{PREFIX}: {failed} of {} module(s) break the dependency rule.",
+                    modules.len()
+                ));
+            }
             report
         }
         Err(e) => Report::stopped(e.exit_code(), e),
@@ -232,7 +243,7 @@ fn check_module(
     hex: &Hexagonal,
     builtin: &[Forbidden],
 ) -> Result<ModuleReport, ArchError> {
-    let dir = root.join(&module.path);
+    let dir = module_dir(root, &module.path);
     let members = members(&dir)?;
     let unknown: Vec<String> = hex
         .core
@@ -276,6 +287,17 @@ fn check_module(
         hits.extend(walk(name, &tree, &members, &hex.core, &forbidden));
     }
     Ok(sort_hits(module, hex, hits, reasons))
+}
+
+/// Where cargo runs: the module path under the root, the root itself for `.`, so a
+/// message names `a`, not `a/.`.
+fn module_dir(root: &Path, path: &Path) -> PathBuf {
+    let path = normalize(path);
+    if path.as_os_str().is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(path)
+    }
 }
 
 /// The built-in forbidden crates, then the module's `forbid.extend`, each with why. An
