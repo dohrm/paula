@@ -1,6 +1,6 @@
 # ADR-0003: Observability stays vendor-neutral
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-16
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-0002: Secrets never enter the repository
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-16
 
 ## Context
