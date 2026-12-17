@@ -29,3 +29,10 @@ lint:
 
 audit:
     cargo deny check advisories
+
+# Run the same scenarios as CI, with Paula's output or release timings.
+demo:
+    cargo test --test it demo:: -- --nocapture --test-threads=1
+
+bench:
+    PAULA_DEMO_BENCH=1 cargo test --release --test it demo:: -- --nocapture --test-threads=1

@@ -83,6 +83,11 @@ module declared fails too: a green that checked nothing is a lie.
 
 Each V0 port uses the claude-rules script as its oracle: same fixtures, same verdict.
 
+## Demos and benchmarks
+
+`demo/` holds small projects that break one rule each; `just demo` plays them against
+the real binary and `just bench` times them. See [demo/README.md](demo/README.md).
+
 ## Debugging
 
 `PAULA_LOG` turns on tracing, written to stderr only; stdout and the exit code do

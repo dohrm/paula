@@ -1,0 +1,8 @@
+version = 1
+
+[[module]]
+path = "."
+lang = "rust"
+
+[module.hexagonal]
+core = ["stock"]
