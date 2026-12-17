@@ -33,7 +33,8 @@ real invariant keeps `#[allow(..., reason = "...")]`).
   `include_str!` and typed in `defaults.rs`; patterns, advice and messages stay in code.
 - `src/support/`: what checks share — Markdown, paths, `text.rs` (lines, with the
   recognised line endings in one const), `git.rs` (git read in process
-  with the `gix` crate; no `git` binary at run time) and `process.rs` (the cargo
+  with the `gix` crate; no `git` binary at run time; a repository git would refuse
+  as dubiously owned is refused, exit 2) and `process.rs` (the cargo
   subprocess).
 
 ## Test layout

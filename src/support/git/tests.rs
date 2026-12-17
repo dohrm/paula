@@ -42,3 +42,29 @@ fn a_broken_dot_git_past_the_filesystem_boundary_is_not_looked_at() {
     // A boundary further up leaves the `.git` below it in reach.
     assert!(broken_dot_git(&inner, Some(&t.root)).is_some());
 }
+
+#[test]
+fn a_fully_trusted_repository_is_read() {
+    assert!(require_full_trust(gix::sec::Trust::Full, Path::new("/r"), "the scan").is_ok());
+}
+
+#[test]
+fn a_repository_at_reduced_trust_is_refused_with_the_fix() {
+    // gix lowers trust for a repository someone else owns and no `safe.directory`
+    // covers; building one needs root, so the trust level is injected.
+    let Err(e) = require_full_trust(gix::sec::Trust::Reduced, Path::new("/srv/r"), "the scan")
+    else {
+        panic!("reduced trust must be refused");
+    };
+    let shown = e.to_string();
+    assert!(
+        shown.contains(
+            "the scan failed (git rev-parse): detected dubious ownership in repository at '/srv/r'"
+        ),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("git config --global --add safe.directory /srv/r"),
+        "{shown}"
+    );
+}

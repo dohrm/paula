@@ -16,6 +16,9 @@ The stable surface is the command names, the exit codes and `paula.toml`.
 | 1 | at least one violation |
 | 2 | cannot answer (unreadable input, a tool that failed) |
 
+A repository someone else owns, and no `safe.directory` covers, is refused with exit 2,
+as git refuses it ("dubious ownership").
+
 ## `paula.toml`
 
 Optional, at the repository root. Without it, conventions apply (`docs/adr`).

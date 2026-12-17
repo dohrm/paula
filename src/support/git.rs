@@ -40,6 +40,11 @@ pub enum GitError {
     },
     #[error("{what} failed (git log): {why}")]
     Log { what: &'static str, why: String },
+    #[error(
+        "{what} failed (git rev-parse): detected dubious ownership in repository at '{path}'\n  \
+         To trust it, run: git config --global --add safe.directory {path}"
+    )]
+    Untrusted { what: &'static str, path: String },
 }
 
 /// What discovery found from a directory.
@@ -90,10 +95,10 @@ const OBJECT_CACHE_BYTES: usize = 4 * 1024 * 1024;
 /// and the filesystem boundary as git does. Only "found nothing" is
 /// [`Discovered::NotARepository`]: a broken `.git` is an error.
 ///
-/// A repository someone else owns opens at reduced trust, where git would refuse it
-/// ("dubious ownership") without `safe.directory`. For a read-only check that is the
-/// better answer (CI containers often mismatch owners), with one cost: gix then ignores
-/// the repository's own config, `core.worktree` included, and caps an object at 16 MiB.
+/// A repository someone else owns, and no `safe.directory` covers, is refused as git
+/// refuses it ("dubious ownership"). gix would open it at reduced trust, ignoring the
+/// repository's own config, `core.worktree` included: the check could read the wrong
+/// tree and call it clean.
 pub fn open(cwd: &Path, what: &'static str) -> Result<Discovered, GitError> {
     let failed = |why: String| GitError::Open { what, why };
     let options = upwards::Options {
@@ -119,6 +124,9 @@ pub fn open(cwd: &Path, what: &'static str) -> Result<Discovered, GitError> {
         Err(e) => return Err(failed(e.to_string())),
     };
     let mut repo: gix::Repository = repo.into();
+    // gix's final trust: ownership of the git dir and work tree, then `safe.directory`.
+    let shown = repo.workdir().unwrap_or(repo.git_dir());
+    require_full_trust(repo.git_dir_trust(), shown, what)?;
     // The history walk reads the same trees again and again.
     repo.object_cache_size_if_unset(OBJECT_CACHE_BYTES);
     let workdir = repo
@@ -127,6 +135,21 @@ pub fn open(cwd: &Path, what: &'static str) -> Result<Discovered, GitError> {
     let top =
         fs::canonicalize(workdir).map_err(|e| failed(format!("{}: {e}", workdir.display())))?;
     Ok(Discovered::Found(Box::new(Repo { repo, top })))
+}
+
+/// git's rule: only a repository it fully trusts is read.
+fn require_full_trust(
+    trust: gix::sec::Trust,
+    shown: &Path,
+    what: &'static str,
+) -> Result<(), GitError> {
+    match trust {
+        gix::sec::Trust::Full => Ok(()),
+        gix::sec::Trust::Reduced => Err(GitError::Untrusted {
+            what,
+            path: shown.display().to_string(),
+        }),
+    }
 }
 
 fn not_a_repository(e: &gix::Error) -> bool {
