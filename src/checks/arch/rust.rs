@@ -237,6 +237,17 @@ fn check(root: &Path) -> Result<Vec<ModuleReport>, ArchError> {
     Ok(modules)
 }
 
+#[tracing::instrument(
+    level = "debug",
+    skip_all,
+    fields(
+        module = %module.path.display(),
+        core = ?hex.core,
+        wire = ?hex.wire_features,
+        forbid_extend = ?hex.forbid.extend,
+        exceptions = hex.exceptions.len(),
+    )
+)]
 fn check_module(
     root: &Path,
     module: &Module,
@@ -408,6 +419,7 @@ fn cargo(dir: &Path, args: &[String]) -> Result<String, ArchError> {
 fn rooted_at(dir: &Path, member: &str, tree: &str) -> Result<(), ArchError> {
     let first = tree.lines().next();
     if first.and_then(parse_tree_line) == Some((0, member)) {
+        tracing::debug!(member, lines = tree.lines().count(), "core tree read");
         return Ok(());
     }
     Err(ArchError::UnexpectedTree {

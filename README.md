@@ -83,6 +83,19 @@ module declared fails too: a green that checked nothing is a lie.
 
 Each V0 port uses the claude-rules script as its oracle: same fixtures, same verdict.
 
+## Debugging
+
+`PAULA_LOG` turns on tracing, written to stderr only; stdout and the exit code do
+not change. It takes an `EnvFilter` directive:
+
+```bash
+PAULA_LOG=debug paula adr check                    # decisions: config, git, scans, cargo
+PAULA_LOG=paula::support::git=trace paula adr retired   # one module, per-file detail
+```
+
+Unset, paula traces nothing. Nothing is sent over the network or written to a file:
+it is a local debugging aid, not usage telemetry.
+
 ## Develop
 
 ```bash

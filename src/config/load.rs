@@ -70,8 +70,15 @@ pub fn load(root: &Path) -> Result<Option<Config>, ConfigError> {
     builtin()?;
     let path = root.join(FILE_NAME);
     match fs::read_to_string(&path) {
-        Ok(text) => parse(&text, &path).map(Some),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Ok(text) => {
+            let config = parse(&text, &path)?;
+            tracing::debug!(path = %path.display(), version = VERSION, modules = config.modules.len(), "declaration read");
+            Ok(Some(config))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            tracing::debug!(path = %path.display(), "no declaration: built-in defaults apply");
+            Ok(None)
+        }
         Err(source) => Err(ConfigError::Read { path, source }),
     }
 }

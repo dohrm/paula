@@ -113,6 +113,7 @@ pub fn open(cwd: &Path, what: &'static str) -> Result<Discovered, GitError> {
     ) {
         Ok(repo) => repo,
         Err(e) if not_a_repository(&e) => {
+            tracing::debug!(what, cwd = %cwd.display(), "no repository at or above");
             return match broken_dot_git(cwd, fs_boundary(&e)) {
                 Some(dot_git) => Err(failed(format!(
                     "{}: not a git repository",
@@ -126,6 +127,7 @@ pub fn open(cwd: &Path, what: &'static str) -> Result<Discovered, GitError> {
     let mut repo: gix::Repository = repo.into();
     // gix's final trust: ownership of the git dir and work tree, then `safe.directory`.
     let shown = repo.workdir().unwrap_or(repo.git_dir());
+    tracing::debug!(what, git_dir = %repo.git_dir().display(), trust = ?repo.git_dir_trust(), "repository found");
     require_full_trust(repo.git_dir_trust(), shown, what)?;
     // The history walk reads the same trees again and again.
     repo.object_cache_size_if_unset(OBJECT_CACHE_BYTES);
@@ -209,9 +211,12 @@ impl Repo {
         };
         let head = self.repo.head().map_err(failed)?;
         if head.is_unborn() {
+            tracing::debug!(what, "HEAD unborn: no commit yet");
             return Ok(Head::Unborn);
         }
-        Ok(Head::Born(head.into_peeled_id().map_err(failed)?.detach()))
+        let id = head.into_peeled_id().map_err(failed)?.detach();
+        tracing::debug!(what, head = %id, "HEAD born");
+        Ok(Head::Born(id))
     }
 
     /// `true` for a shallow clone, whose history is cut. A probe: an unreadable
@@ -252,6 +257,12 @@ impl Repo {
                 is_file,
             });
         }
+        tracing::debug!(
+            what,
+            entries = index.entries().len(),
+            paths = out.len(),
+            "index read"
+        );
         Ok(out)
     }
 
@@ -278,7 +289,9 @@ impl Repo {
             .head_commit()
             .and_then(|c| c.tree())
             .map_err(failed)?;
-        let Some(entry) = tree.lookup_entry_by_path(path).map_err(failed)? else {
+        let entry = tree.lookup_entry_by_path(path).map_err(failed)?;
+        tracing::trace!(what, path, found = entry.is_some(), "read at HEAD");
+        let Some(entry) = entry else {
             return Ok(None);
         };
         if !entry.mode().is_blob() {
@@ -329,8 +342,10 @@ impl Repo {
         // A commit is looked up once as a child and once as a parent.
         let mut dir_trees = HashMap::new();
         let mut out = Vec::new();
+        let (mut visited, mut pruned) = (0_usize, 0_usize);
         for info in walk {
             let info = info.map_err(failed)?;
+            visited += 1;
             let parents: Vec<gix::ObjectId> = info.parent_ids().map(|p| p.detach()).collect();
             let [parent] = parents.as_slice() else {
                 continue;
@@ -342,6 +357,7 @@ impl Repo {
                 .dir_tree(*parent, dir, &mut dir_trees)
                 .map_err(failed)?;
             if before == after {
+                pruned += 1;
                 continue;
             }
             let after = self.files_of(after).map_err(failed)?;
@@ -352,6 +368,8 @@ impl Repo {
                 }
             }
         }
+        let found = out.len();
+        tracing::debug!(what, dir, visited, pruned, found, "history walked");
         Ok(out)
     }
 

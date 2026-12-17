@@ -6,11 +6,13 @@
 //! - `checks`: one module per command, each exposing its clap `Command` and `run`;
 //! - `config`: `paula.toml`, shared by every check;
 //! - `report`: what a command prints and its exit code;
-//! - `support`: Markdown, paths, git (read in process with gix) and the cargo subprocess.
+//! - `support`: Markdown, paths, git (read in process with gix) and the cargo subprocess;
+//! - `trace`: debug tracing on stderr, off unless `PAULA_LOG` is set.
 
 pub mod checks;
 pub mod config;
 pub mod report;
 pub mod support;
+pub mod trace;
 
 pub use report::exit;

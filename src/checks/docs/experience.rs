@@ -16,6 +16,7 @@ use crate::config::ExperienceDefaults;
 use crate::support::markdown;
 use crate::support::paths::{normalize, parent};
 
+#[tracing::instrument(level = "debug", skip_all)]
 pub(super) fn check(
     root_dir: &RootDir<'_>,
     docs_dir: &Path,

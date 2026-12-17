@@ -46,6 +46,7 @@ struct Hit {
 /// Every reference to a record absent from `names`, as `path:line — what`. The records
 /// themselves are scanned: a successor's "Supersedes ADR-NNNN" dangles once that
 /// record is deleted.
+#[tracing::instrument(level = "debug", skip_all, fields(records = names.len()))]
 pub(super) fn scan(
     corpus: &Corpus,
     git: &Discovered,
@@ -192,34 +193,74 @@ fn candidate_lines(
 ) -> Result<Vec<Hit>, AdrError> {
     let tracked = repo.tracked(WHAT)?;
     let skipped = unscanned_prefixes(corpus, &tracked, corpus_dir);
+    tracing::debug!(?skipped, "unscanned prefixes");
+    let mut tally = Tally::default();
     let mut hits = Vec::new();
-    for file in tracked.iter().filter(|t| t.is_file) {
-        // Release history names the records of its day.
-        let changelog = file.path.rsplit('/').next() == Some("CHANGELOG.md");
-        if changelog || skipped.iter().any(|p| under(&file.path, p)) {
+    for file in &tracked {
+        if let Some(count) = tally.skip(file, &skipped) {
+            *count += 1;
             continue;
         }
         let path = repo.top().join(&file.native);
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                tally.missing += 1;
+                continue;
+            }
             Err(source) => return Err(AdrError::ReadTracked { path, source }),
         };
         if bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
+            tally.binary += 1;
             continue;
         }
+        tally.read += 1;
+        tracing::trace!(file = %file.path, "scanned");
         let text = String::from_utf8_lossy(&bytes);
-        for (n, line) in text.split('\n').enumerate() {
-            if REFERENCE_LINE.is_match(line) {
-                hits.push(Hit {
+        hits.extend(
+            text.split('\n')
+                .enumerate()
+                .filter(|(_, line)| REFERENCE_LINE.is_match(line))
+                .map(|(n, line)| Hit {
                     file: file.path.clone(),
                     line: (n + 1).to_string(),
                     text: line.to_owned(),
-                });
-            }
+                }),
+        );
+    }
+    tracing::debug!(
+        ?tally,
+        candidate_lines = hits.len(),
+        "tracked files scanned"
+    );
+    Ok(hits)
+}
+
+/// What the scan did with each tracked path: read, or skipped and why.
+#[derive(Debug, Default)]
+struct Tally {
+    read: usize,
+    not_a_file: usize,
+    changelog: usize,
+    excluded: usize,
+    missing: usize,
+    binary: usize,
+}
+
+impl Tally {
+    /// The counter of the reason `file` is not read, `None` when it is read.
+    fn skip(&mut self, file: &git::Tracked, skipped: &[String]) -> Option<&mut usize> {
+        if !file.is_file {
+            Some(&mut self.not_a_file)
+        } else if file.path.rsplit('/').next() == Some("CHANGELOG.md") {
+            // Release history names the records of its day.
+            Some(&mut self.changelog)
+        } else if skipped.iter().any(|p| under(&file.path, p)) {
+            Some(&mut self.excluded)
+        } else {
+            None
         }
     }
-    Ok(hits)
 }
 
 /// Path prefixes whose ADR numbers are not references to this corpus.

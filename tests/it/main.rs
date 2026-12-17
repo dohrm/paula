@@ -4,3 +4,4 @@ mod config_check;
 mod docs_check;
 mod missing_root;
 mod stream_order;
+mod trace;

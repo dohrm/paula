@@ -10,9 +10,12 @@ mod cli;
 use cli::{Cli, Command};
 
 fn main() -> ExitCode {
+    paula::trace::init();
     let cli = Cli::parse();
-    let report = checks::preflight(&cli.root, cli.command.name())
-        .unwrap_or_else(|| dispatch(&cli.root, &cli.command));
+    let name = cli.command.name();
+    let report = paula::trace::run(name, &cli.root, || {
+        checks::preflight(&cli.root, name).unwrap_or_else(|| dispatch(&cli.root, &cli.command))
+    });
     report.emit();
     ExitCode::from(report.exit)
 }

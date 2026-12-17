@@ -87,6 +87,7 @@ fn check(root: &Path, strict: bool) -> Result<Report, DocsError> {
         return Ok(report);
     }
     let dir = normalize(&docs.dir);
+    tracing::debug!(dir = %dir.display(), overridden = ?overrides(&docs), "docs settings");
     let mut found = Findings::default();
     for doc in living(&docs, builtin) {
         check_living(&root_dir, &dir, &doc, &mut found)?;
@@ -298,10 +299,13 @@ fn check_living(
     let index = dir.join(doc.index);
     let units = dir.join(doc.units);
     if root_dir.is_dir(&units) {
+        tracing::debug!(doc = doc.index, budgets = ?doc.budgets, "split into units");
         check_units(root_dir, &index, &units, doc, found)
     } else if root_dir.exists(&index) {
+        tracing::debug!(doc = doc.index, budgets = ?doc.budgets, "single file");
         check_single(root_dir, dir, &index, doc, found)
     } else {
+        tracing::debug!(doc = doc.index, "absent: skipped");
         Ok(())
     }
 }
@@ -314,6 +318,7 @@ fn check_units(
     found: &mut Findings,
 ) -> Result<(), DocsError> {
     let units = md_files(root_dir, units_dir)?;
+    tracing::debug!(dir = %units_dir.display(), units = units.len(), "units listed");
     if !root_dir.exists(index) {
         found.problems.push(format!(
             "{}/: {} unit(s) with no {} to index them.",
@@ -423,10 +428,13 @@ fn check_continued(
     for (name, _) in root_dir.entries(dir)? {
         let path = dir.join(&name);
         if root_dir.is_dir(&path) {
-            if name != "adr" {
+            if name == "adr" {
+                tracing::debug!(dir = %path.display(), "skipped: left to adr check");
+            } else {
                 check_continued(root_dir, &path, warnings)?;
             }
         } else if name.ends_with(".md") {
+            tracing::trace!(file = %path.display(), "read for continued headings");
             for heading in markdown::continued_headings(&root_dir.read(&path)?) {
                 warnings.push(Warning {
                     kind: Kind::Continued,
@@ -486,15 +494,7 @@ fn render(docs: &Docs, found: &Findings, strict: bool) -> Report {
         stderr.push_str(&warnings_text(&found.warnings, strict, &note));
     }
     if !found.problems.is_empty() {
-        for problem in &found.problems {
-            stderr.push_str(problem);
-            stderr.push('\n');
-        }
-        stderr.push_str(&format!(
-            "\n{NAME}: {} structural problem(s) — {}\n",
-            found.problems.len(),
-            see("document-structure")
-        ));
+        stderr.push_str(&problems_text(&found.problems));
         return failed(stderr);
     }
     if strict && !found.warnings.is_empty() {
@@ -518,6 +518,21 @@ fn render(docs: &Docs, found: &Findings, strict: bool) -> Report {
         docs.dir.display()
     ));
     report
+}
+
+/// The structural problems, then the verdict that counts them.
+fn problems_text(problems: &[String]) -> String {
+    let mut out = String::new();
+    for problem in problems {
+        out.push_str(problem);
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        "\n{NAME}: {} structural problem(s) — {}\n",
+        problems.len(),
+        see("document-structure")
+    ));
+    out
 }
 
 fn failed(stderr: String) -> Report {

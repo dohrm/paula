@@ -24,12 +24,21 @@ pub(super) struct Corpus {
 impl Corpus {
     pub(super) fn load(root: &Path) -> Result<Self, AdrError> {
         let settings = config::load(root)?.map(|c| c.adr).unwrap_or_default();
-        Ok(Self {
+        let corpus = Self {
             builtin: &config::builtin()?.adr,
             shown: slashed(&settings.dir),
             path: root.join(&settings.dir),
             settings,
-        })
+        };
+        tracing::debug!(
+            dir = %corpus.shown,
+            ceiling = ?corpus.ceiling(),
+            ceiling_overridden = corpus.settings.unit_ceiling.is_some(),
+            external_prefixes = ?corpus.settings.external_prefixes,
+            reference_exclude = ?corpus.settings.reference_exclude,
+            "corpus settings"
+        );
+        Ok(corpus)
     }
 
     /// The records' file names, sorted: every `.md` but a README.
@@ -51,6 +60,7 @@ impl Corpus {
             }
         }
         names.sort();
+        tracing::debug!(dir = %self.shown, records = names.len(), "records listed");
         Ok(names)
     }
 
@@ -132,10 +142,12 @@ pub(super) fn read_record(
     let text = fs::read_to_string(&path).map_err(|source| AdrError::ReadRecord { path, source })?;
     let words = text.split_whitespace().count();
     let shown = corpus.shown(name);
-    Ok(Record {
+    let record = Record {
         words,
         oversized: corpus.ceiling().is_some_and(|c| words > c as usize),
         invented: odd_sections(&text, &corpus.builtin.section_keywords),
         problem: status_problem(corpus, guard, (&shown, name), &text)?,
-    })
+    };
+    tracing::trace!(record = %shown, words, oversized = record.oversized, status_problem = record.problem.is_some(), "record read");
+    Ok(record)
 }

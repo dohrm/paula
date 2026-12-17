@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
+use std::time::Instant;
 
 /// A program that ran to its end (or was killed): its status and both streams.
 pub struct Finished {
@@ -16,7 +17,19 @@ pub struct Finished {
 /// Runs `program` in `cwd`. `Err` only when it could not start (not installed, `cwd`
 /// unreadable).
 pub fn run<S: AsRef<OsStr>>(program: &str, args: &[S], cwd: &Path) -> io::Result<Finished> {
-    let out = Command::new(program).args(args).current_dir(cwd).output()?;
+    let args: Vec<&OsStr> = args.iter().map(AsRef::as_ref).collect();
+    tracing::debug!(program, ?args, cwd = %cwd.display(), "starting");
+    let started = Instant::now();
+    let out = Command::new(program)
+        .args(&args)
+        .current_dir(cwd)
+        .output()?;
+    tracing::debug!(
+        program,
+        status = %out.status,
+        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "finished"
+    );
     Ok(Finished {
         status: out.status,
         stdout: out.stdout,
