@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use paula::checks::{adr, arch, config, docs};
+use paula::checks::{adr, arch, config, docs, prd};
 
 /// Deterministic architecture checks: ADRs, living docs, hexagonal boundaries.
 #[derive(Parser)]
@@ -31,6 +31,9 @@ pub enum Command {
     /// The living documents: PRD, PLAN, experience contracts.
     #[command(subcommand)]
     Docs(docs::Command),
+    /// Product requirements and capability documents.
+    #[command(subcommand)]
+    Prd(prd::Command),
 }
 
 impl Command {
@@ -41,6 +44,7 @@ impl Command {
             Self::Adr(c) => c.name(),
             Self::Arch(c) => c.name(),
             Self::Docs(c) => c.name(),
+            Self::Prd(c) => c.name(),
         }
     }
 }

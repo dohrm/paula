@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Parser;
-use paula::checks::{self, adr, arch, config, docs};
+use paula::checks::{self, adr, arch, config, docs, prd};
 use paula::report::Report;
 
 mod cli;
@@ -26,5 +26,6 @@ fn dispatch(root: &Path, command: &Command) -> Report {
         Command::Adr(c) => adr::run(root, c),
         Command::Arch(c) => arch::run(root, c),
         Command::Docs(c) => docs::run(root, c),
+        Command::Prd(c) => prd::run(root, c),
     }
 }

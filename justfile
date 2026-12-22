@@ -10,7 +10,7 @@ check: lint secret-scan
 self:
     cargo run -q -- config check
     cargo run -q -- arch rust
-    cargo run -q -- adr check --strict
+    cargo run -q -- adr check --strict --format
     cargo run -q -- docs check --strict
 
 # ADR-0002: refuse a tracked env file by name, then scan the history with gitleaks.

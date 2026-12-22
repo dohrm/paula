@@ -14,5 +14,10 @@ throwaway Git repository (`tests/it/demo.rs`). Offline: path dependencies only.
 - `just bench` runs them in release and prints the median of 11 runs after a warm-up.
 - They also run in `just check`, so an exit code or a diagnostic that drifts fails CI.
 
+The parking demo also creates a proposal, checks its incomplete sections and
+fills them. The editorial demo builds a PRD with two capabilities, breaks a
+story range and repairs it. Setup writes run once per temporary repository.
+Only the read-only checks repeat during timing.
+
 A new rule ships with a scenario here: the smallest project that breaks it, the exit
 code, and the line of the diagnostic a human or an agent acts on.

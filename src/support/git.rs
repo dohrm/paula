@@ -373,6 +373,49 @@ impl Repo {
         Ok(out)
     }
 
+    /// All file names ever present under this path at HEAD, including merge trees.
+    /// Allocation cannot rely on deletions alone: a merge can drop a branch's file.
+    #[tracing::instrument(level = "debug", skip_all)]
+    pub(crate) fn historical_names(
+        &self,
+        head: gix::ObjectId,
+        dir: &str,
+        what: &'static str,
+    ) -> Result<std::collections::BTreeSet<String>, GitError> {
+        let failed = |e: gix::Error| GitError::Log {
+            what,
+            why: e.to_string(),
+        };
+        if self.repo.is_shallow().map_err(failed)? {
+            return Err(GitError::Log {
+                what,
+                why: "shallow clone, fetch the full history before allocating an ADR".into(),
+            });
+        }
+        let mut names = std::collections::BTreeSet::new();
+        let mut seen = std::collections::HashSet::new();
+        for commit in self.repo.rev_walk([head]).all().map_err(failed)? {
+            let commit = commit.map_err(failed)?;
+            let id = self.tree_id(commit.id, dir).map_err(failed)?;
+            if let Some(id) = id
+                && seen.insert(id)
+            {
+                names.extend(
+                    self.files_of(Some(id))
+                        .map_err(failed)?
+                        .into_iter()
+                        .map(|(name, _)| name),
+                );
+            }
+        }
+        tracing::debug!(
+            trees = seen.len(),
+            names = names.len(),
+            "reserved historical names"
+        );
+        Ok(names)
+    }
+
     /// The id of the tree at `dir` in `commit`; `None` when there is no such directory.
     fn dir_tree(
         &self,
@@ -383,13 +426,24 @@ impl Repo {
         if let Some(id) = known.get(&commit) {
             return Ok(*id);
         }
-        let tree = self.repo.find_commit(commit)?.tree()?;
-        let id = tree
-            .lookup_entry_by_path(dir)?
-            .filter(|entry| entry.mode().is_tree())
-            .map(|entry| entry.object_id());
+        let id = self.tree_id(commit, dir)?;
         known.insert(commit, id);
         Ok(id)
+    }
+
+    fn tree_id(
+        &self,
+        commit: gix::ObjectId,
+        dir: &str,
+    ) -> Result<Option<gix::ObjectId>, gix::Error> {
+        let tree = self.repo.find_commit(commit)?.tree()?;
+        if dir.is_empty() {
+            return Ok(Some(tree.id().detach()));
+        }
+        Ok(tree
+            .lookup_entry_by_path(dir)?
+            .filter(|entry| entry.mode().is_tree())
+            .map(|entry| entry.object_id()))
     }
 
     /// The blobs directly in a tree, by name, in tree order.

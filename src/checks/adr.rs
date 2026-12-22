@@ -33,6 +33,7 @@ use corpus::{Corpus, Record, locate, read_record};
 use guard::Guard;
 
 mod budget;
+mod contract;
 mod corpus;
 mod guard;
 mod references;
@@ -45,7 +46,16 @@ pub enum Command {
         /// Fail on the warnings too.
         #[arg(long)]
         strict: bool,
+        /// Require the full ADR structure, including nonempty sections.
+        #[arg(long)]
+        format: bool,
     },
+    /// Describe the effective ADR contract.
+    Schema,
+    /// Print a Markdown proposal skeleton.
+    Template,
+    /// Create a numbered proposal in the configured directory.
+    New { title: String },
     /// List the records deleted from the corpus, or print one's last version.
     Retired {
         /// A record number: NNNN or ADR-NNNN.
@@ -61,6 +71,9 @@ impl Command {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Check { .. } => CHECK,
+            Self::Schema => "adr schema",
+            Self::Template => "adr template",
+            Self::New { .. } => "adr new",
             Self::Retired { .. } => RETIRED,
         }
     }
@@ -68,7 +81,10 @@ impl Command {
 
 pub fn run(root: &Path, command: &Command) -> Report {
     let result = match command {
-        Command::Check { strict } => check(root, *strict),
+        Command::Check { strict, format } => check(root, *strict, *format),
+        Command::Schema => Corpus::load(root).map(|c| contract::schema(&c)),
+        Command::Template => Corpus::load(root).map(|c| contract::template(&c)),
+        Command::New { title } => contract::create(root, title),
         Command::Retired { id } => retired::retired(root, id.as_deref()),
     };
     let name = command.name();
@@ -83,10 +99,13 @@ fn pattern(re: &str) -> Regex {
     Regex::new(re).expect("a literal pattern compiles")
 }
 
-/// Every way `paula adr` stops before a verdict. An invalid `paula.toml` is a
-/// violation (see [`ConfigError::exit_code`]); everything else cannot answer.
+/// Every way `paula adr` stops before a verdict.
 #[derive(Debug, thiserror::Error)]
 pub enum AdrError {
+    #[error(transparent)]
+    Write(#[from] crate::support::write::WriteError),
+    #[error("{dir}: duplicate ADR number {id}, resolve it first")]
+    Duplicate { dir: String, id: String },
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error(transparent)]
@@ -108,6 +127,8 @@ pub enum AdrError {
 impl AdrError {
     pub fn exit_code(&self) -> u8 {
         match self {
+            Self::Duplicate { .. } => exit::VIOLATION,
+            Self::Write(e) => e.code(),
             Self::Config(e) => e.exit_code(),
             Self::Git(_)
             | Self::ReadDir { .. }
@@ -121,7 +142,7 @@ impl AdrError {
 }
 
 /// `paula adr check`.
-fn check(root: &Path, strict: bool) -> Result<Report, AdrError> {
+fn check(root: &Path, strict: bool, format: bool) -> Result<Report, AdrError> {
     let corpus = Corpus::load(root)?;
     let names = corpus.records()?;
     // Opened once for the guard and the scan; a repository that cannot be opened stops
@@ -133,8 +154,9 @@ fn check(root: &Path, strict: bool) -> Result<Report, AdrError> {
     }
     let guard = Guard::new(&corpus, &git)?;
     let mut records = Vec::new();
+    let mut format_check = format.then(contract::Validation::default);
     for name in &names {
-        records.push(read_record(&corpus, &guard, name)?);
+        records.push(read_record(&corpus, &guard, name, format_check.as_mut())?);
     }
     guard.explain(&mut report);
     let budget = report_budget(&corpus, &names, &records, strict, &mut report);
@@ -149,6 +171,23 @@ fn check(root: &Path, strict: bool) -> Result<Report, AdrError> {
         (words * 135 + 50) / 100
     ));
     let warnings = budget + dangling.len();
+    if let Some(check) = format_check
+        && !check.errors.is_empty()
+    {
+        for error in &check.errors {
+            report.warn(error);
+        }
+        for problem in records.iter().filter_map(|r| r.problem.as_deref()) {
+            report.warn(problem);
+        }
+        report.warn(&format!(
+            "{CHECK}: {} format problem(s) — {}",
+            check.errors.len(),
+            see("adr-format")
+        ));
+        report.exit = exit::VIOLATION;
+        return Ok(report);
+    }
     Ok(verdict(&corpus, &records, warnings, strict, report))
 }
 

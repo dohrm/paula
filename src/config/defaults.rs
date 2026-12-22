@@ -25,6 +25,8 @@ pub struct Defaults {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct AdrDefaults {
+    pub required_sections: Vec<String>,
+    pub optional_section: String,
     pub dir: PathBuf,
     pub unit_ceiling: UnitCeiling,
     pub external_prefixes: Vec<String>,
@@ -52,6 +54,7 @@ pub struct DocsDefaults {
     pub index_ceiling: Budget,
     pub plan: DocDefaults,
     pub prd: DocDefaults,
+    pub product: ProductDefaults,
     pub experience: ExperienceDefaults,
 }
 
@@ -104,6 +107,14 @@ fn parse(text: &str) -> Result<Defaults, DefaultsError> {
     toml::from_str(text).map_err(|e: toml::de::Error| DefaultsError {
         reason: e.to_string(),
     })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct ProductDefaults {
+    pub index_sections: Vec<String>,
+    pub unit_sections: Vec<String>,
+    pub statuses: Vec<String>,
 }
 
 #[cfg(test)]

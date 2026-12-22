@@ -94,7 +94,7 @@ fn check(root: &Path, strict: bool) -> Result<Report, DocsError> {
     }
     experience::check(&root_dir, &dir, &builtin.experience, &mut found.problems)?;
     check_continued(&root_dir, &dir, &mut found.warnings)?;
-    Ok(render(&docs, &found, strict))
+    Ok(render(&docs, &found, strict, NAME))
 }
 
 /// File access relative to the repository root; displayed paths stay relative.
@@ -219,11 +219,11 @@ impl Kind {
 // The defaults live in `config/defaults.toml`; `paula.toml` overrides them per key.
 
 #[derive(Debug, Clone, Copy)]
-struct Budgets {
-    index_ceiling: Budget,
-    unit_ceiling: Budget,
-    split_lines: Budget,
-    split_at: Budget,
+pub(super) struct Budgets {
+    pub(super) index_ceiling: Budget,
+    pub(super) unit_ceiling: Budget,
+    pub(super) split_lines: Budget,
+    pub(super) split_at: Budget,
 }
 
 /// A living document: an index file, and the directory of units it indexes once split.
@@ -250,7 +250,7 @@ fn living(docs: &Docs, builtin: &DocsDefaults) -> [Living; 2] {
             index: "PRD.md",
             units: "prd",
             counts_phases: false,
-            budgets: budgets(global, &docs.prd, builtin.prd),
+            budgets: prd_budgets(docs, builtin),
         },
     ]
 }
@@ -266,8 +266,55 @@ fn budgets(global: Budget, declared: &DocBudgets, builtin: DocDefaults) -> Budge
     }
 }
 
+pub(super) fn prd_budgets(docs: &Docs, builtin: &DocsDefaults) -> Budgets {
+    budgets(
+        docs.index_ceiling.unwrap_or(builtin.index_ceiling),
+        &docs.prd,
+        builtin.prd,
+    )
+}
+
+/// Reuse the index, links and budget checks without scanning unrelated documents.
+pub(super) fn prd_report(
+    root: &Path,
+    docs: &Docs,
+    strict: bool,
+    problems: Vec<String>,
+    inline: usize,
+) -> Result<Report, DocsError> {
+    let dir = normalize(&docs.dir);
+    let [_, prd] = living(docs, &config::builtin()?.docs);
+    let mut found = Findings {
+        problems,
+        ..Default::default()
+    };
+    if !root.join(&dir).join(prd.index).exists()
+        && !root.join(&dir).join(prd.units).is_dir()
+        && found.problems.is_empty()
+    {
+        let mut r = Report::default();
+        r.say(&format!(
+            "prd check: no {}/PRD.md — nothing to check.",
+            dir.display()
+        ));
+        return Ok(r);
+    }
+    check_living(&RootDir { root }, &dir, &prd, &mut found)?;
+    if prd.budgets.split_at.exceeded_by(inline) {
+        found.warnings.push(Warning {
+            kind: Kind::Split,
+            file: dir.join(prd.index),
+            detail: format!(
+                "{inline} capabilities (threshold {}) — split into prd/ + an index",
+                prd.budgets.split_at
+            ),
+        });
+    }
+    Ok(render(docs, &found, strict, "prd check"))
+}
+
 /// Every budget the repository declared, in `paula.toml` key spelling.
-fn overrides(docs: &Docs) -> Vec<String> {
+pub(super) fn overrides(docs: &Docs) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(b) = docs.index_ceiling {
         out.push(format!("index-ceiling={b}"));
@@ -476,10 +523,13 @@ fn words(text: &str) -> usize {
 
 // ------------------------------------------------------------------- report
 
-fn render(docs: &Docs, found: &Findings, strict: bool) -> Report {
+fn render(docs: &Docs, found: &Findings, strict: bool, name: &str) -> Report {
     // A budget this repository moved is stated, not applied silently — a gate nobody
     // can see the thresholds of is a gate nobody trusts.
-    let overridden = overrides(docs);
+    let mut overridden = overrides(docs);
+    if name != NAME {
+        overridden.retain(|v| !v.starts_with("plan."));
+    }
     let note = if overridden.is_empty() {
         String::new()
     } else {
@@ -491,15 +541,15 @@ fn render(docs: &Docs, found: &Findings, strict: bool) -> Report {
     };
     let mut stderr = String::new();
     if !found.warnings.is_empty() {
-        stderr.push_str(&warnings_text(&found.warnings, strict, &note));
+        stderr.push_str(&warnings_text(&found.warnings, strict, &note, name));
     }
     if !found.problems.is_empty() {
-        stderr.push_str(&problems_text(&found.problems));
+        stderr.push_str(&problems_text(&found.problems, name));
         return failed(stderr);
     }
     if strict && !found.warnings.is_empty() {
         stderr.push_str(&format!(
-            "{NAME}: {} budget warning(s), failing under --strict.\n",
+            "{name}: {} budget warning(s), failing under --strict.\n",
             found.warnings.len()
         ));
         return failed(stderr);
@@ -514,23 +564,27 @@ fn render(docs: &Docs, found: &Findings, strict: bool) -> Report {
         ..Report::default()
     };
     report.say(&format!(
-        "{NAME}: {}/ in order.{advisory}{note}",
+        "{name}: {}/ in order.{advisory}{note}",
         docs.dir.display()
     ));
     report
 }
 
 /// The structural problems, then the verdict that counts them.
-fn problems_text(problems: &[String]) -> String {
+fn problems_text(problems: &[String], name: &str) -> String {
     let mut out = String::new();
     for problem in problems {
         out.push_str(problem);
         out.push('\n');
     }
     out.push_str(&format!(
-        "\n{NAME}: {} structural problem(s) — {}\n",
+        "\n{name}: {} structural problem(s) — {}\n",
         problems.len(),
-        see("document-structure")
+        see(if name == NAME {
+            "document-structure"
+        } else {
+            "prd-format"
+        })
     ));
     out
 }
@@ -543,7 +597,7 @@ fn failed(stderr: String) -> Report {
     }
 }
 
-fn warnings_text(warnings: &[Warning], strict: bool, note: &str) -> String {
+fn warnings_text(warnings: &[Warning], strict: bool, note: &str, name: &str) -> String {
     let label = if strict { "error" } else { "warning" };
     let mut out = String::new();
     for kind in Kind::ALL {
@@ -552,7 +606,7 @@ fn warnings_text(warnings: &[Warning], strict: bool, note: &str) -> String {
             continue;
         }
         out.push_str(&format!(
-            "{NAME} {label}: {} × {}:\n",
+            "{name} {label}: {} × {}:\n",
             group.len(),
             kind.title()
         ));

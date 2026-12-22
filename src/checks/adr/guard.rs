@@ -72,8 +72,9 @@ pub(super) fn status_problem(
     guard: &Guard<'_>,
     (shown, name): (&str, &str),
     text: &str,
+    visible: &str,
 ) -> Result<Option<String>, AdrError> {
-    let Some(status) = status_of(text) else {
+    let Some(status) = status_of(visible) else {
         return Ok(Some(format!("{shown}: no '- **Status**:' line.")));
     };
     let known = &corpus.builtin.statuses;

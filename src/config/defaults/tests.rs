@@ -42,3 +42,42 @@ fn a_broken_file_is_an_error_not_a_panic() {
     assert!(err.to_string().contains("defaults.toml"), "{err}");
     assert!(parse("[[rust.forbidden]]\ncrate = \"x\"\n").is_err());
 }
+
+#[test]
+fn document_sections_are_ordered_and_unique() {
+    let d = embedded().unwrap();
+    assert_eq!(
+        d.adr.required_sections,
+        [
+            "Context",
+            "Decision",
+            "Consequences",
+            "Alternatives considered"
+        ]
+    );
+    assert_eq!(d.adr.optional_section, "Implemented");
+    assert_eq!(
+        d.docs.product.index_sections,
+        [
+            "Problem",
+            "Solution",
+            "Target User",
+            "Capabilities",
+            "Success Criteria",
+            "Out of Scope",
+            "Additional Notes"
+        ]
+    );
+    assert_eq!(
+        d.docs.product.unit_sections,
+        [
+            "User Stories",
+            "Behavior decisions",
+            "Out of scope for this capability"
+        ]
+    );
+    assert_eq!(
+        d.docs.product.statuses,
+        ["Not started", "In progress", "Shipped"]
+    );
+}

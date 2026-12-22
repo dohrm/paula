@@ -15,6 +15,23 @@ the one signal an agent does not produce on its own. Amending an accepted
 record's prose stays green; so does moving a status back to `Proposed`, since
 withdrawing a claim is not making one.
 
+## ADR format
+
+A reader should find the decision and its cost in predictable places.
+`paula adr check --format` requires a unique four-digit filename prefix,
+a lowercase hyphenated slug and a matching `# ADR-NNNN: <title>`. Put
+`- **Status**: Proposed` and `- **Date**: YYYY-MM-DD` after the title.
+Existing status qualifiers remain valid. Supply nonempty H2 sections in
+the order shown by `paula adr schema`. Add Implemented last, if relevant.
+The check does not judge the quality of an argument.
+
+`paula adr new` uses today's UTC date and allocates above the highest
+number on disk, in the index or in the configured directory anywhere in
+the ancestry of HEAD. Deleted IDs remain reserved. A shallow clone cannot
+establish this maximum. Fetch full history first. Without a commit only
+local names are available. Other branches, clones and former directory
+names are outside this guarantee.
+
 ## ADR budget
 
 A record over the word ceiling (`adr.unit-ceiling`, 600 by default) or with a
@@ -46,6 +63,33 @@ behavior section, a contract reference that does not resolve.
 A document that must grow is a directory of units plus a compacted index. The
 index is the only way in: a unit it does not carry is invisible, and a link it
 carries to nothing is a promise the repository does not keep.
+
+## PRD format
+
+`paula prd check --format` requires a product title, the ordered H2s in
+`paula prd schema` and at least one capability. Each capability has a
+two-digit ID, name, purpose, status and story list in a five-column pipe
+table. Use Not started, In progress or Shipped with a calendar date.
+The check verifies the date format, not a human's approval.
+
+Use either linked files or inline blocks. A linked row starts with
+`[01](./prd/01-seats.md)` and its file starts with `# 01 — Seats`. For
+inline capabilities use a plain `01` and a matching `### 01 — Seats`
+under Capabilities after the table. Include an introduction explaining
+who benefits. Follow it with the sections in `paula prd template capability`,
+using H4 instead of H2 inside an inline block. Fenced examples and comments
+alone do not fill a required section.
+
+Start each story with its ID, for example `- **US-01** — Reserve a seat.`.
+The index lists IDs such as `US-01, US-03` or ranges such as `US-01–03`.
+Each ID belongs to exactly one capability and must agree with the index.
+Leading zeros do not make a new ID.
+
+`paula prd new --capability` appends a linked row and reserves the next
+story number across the current PRD. It leaves the purpose blank for the
+author. Resolve stale references and split inline units before appending.
+The inline capability count participates in split warnings under
+`prd check --format`. The legacy `docs check` uses the line threshold only.
 
 ## Document budgets
 

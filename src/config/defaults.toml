@@ -4,6 +4,8 @@
 # Every entry that bans or exempts something carries its reason.
 
 [adr]
+required-sections = ["Context", "Decision", "Consequences", "Alternatives considered"]
+optional-section = "Implemented"
 # Where the decision records live.
 dir = "docs/adr"
 # Words per record before the budget warns: one decision, one screen.
@@ -55,6 +57,11 @@ split-at = 6
 unit-ceiling = 750
 split-lines = 400
 split-at = 8
+
+[docs.product]
+index-sections = ["Problem", "Solution", "Target User", "Capabilities", "Success Criteria", "Out of Scope", "Additional Notes"]
+unit-sections = ["User Stories", "Behavior decisions", "Out of scope for this capability"]
+statuses = ["Not started", "In progress", "Shipped"]
 
 [docs.experience]
 # Metadata every contract carries before its first section.
