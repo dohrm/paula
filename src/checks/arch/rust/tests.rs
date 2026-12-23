@@ -77,6 +77,35 @@ cycle2 = ["cycle"]
 }
 
 #[test]
+fn a_dependency_only_a_switched_off_feature_names_is_mixed() {
+    let mixed = |features: &str| {
+        let table = features_of(&toml_table(&format!("[features]\n{features}")));
+        mixed_feature(&table, &names(&["openapi"]))
+    };
+    let hidden = |entry: &str| Some(("full".to_owned(), names(&[entry])));
+    let wire = "openapi = [\"dep:utoipa\"]\n";
+    assert_eq!(
+        mixed(&format!(
+            "{wire}full = [\"openapi\", \"dep:sqlx\"]\ndefault = [\"full\"]"
+        )),
+        hidden("dep:sqlx")
+    );
+    assert_eq!(
+        mixed(&format!("{wire}full = [\"openapi\", \"lib/db\"]")),
+        hidden("lib/db")
+    );
+    // Named by a feature that is on, or by the wire feature itself: nothing is hidden.
+    for full in [
+        "full = [\"openapi\", \"store\"]\nstore = [\"dep:sqlx\"]",
+        "full = [\"openapi\", \"dep:sqlx\"]\nstore = [\"dep:sqlx\"]",
+        "full = [\"openapi\", \"dep:utoipa\"]",
+        "full = [\"openapi\"]",
+    ] {
+        assert_eq!(mixed(&format!("{wire}{full}")), None, "{full}");
+    }
+}
+
+#[test]
 fn walk_reports_the_path_once_and_nothing_below_a_hit() {
     let tree = "0domain v0.1.0\n1orm v0.1.0\n2sqlx v0.1.0\n3hyper v1.0.0\n1sqlx v0.1.0\n1adapter v0.1.0\n1clean v0.1.0\n";
     let members = BTreeMap::from([

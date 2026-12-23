@@ -246,6 +246,36 @@ fn passes_a_declared_wire_feature_that_pulls_serde_json() {
 }
 
 #[test]
+fn fails_when_an_umbrella_feature_hides_a_dependency_behind_a_wire_one() {
+    let repo = Repo::new(
+        "mixed",
+        "core = [\"domain\"]\nwire-features = [\"openapi\"]\n",
+    );
+    let deps = "utoipa = { path = \"../vendor/utoipa\", optional = true }\n\
+                sqlx = { path = \"../vendor/sqlx\", optional = true }\n";
+    let features = "\n[features]\ndefault = [\"full\"]\nopenapi = [\"dep:utoipa\"]\n";
+    // The default build compiles sqlx: this once passed.
+    repo.domain_deps(
+        deps,
+        &format!("{features}full = [\"openapi\", \"dep:sqlx\"]\n"),
+    );
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(
+        &err,
+        "domain feature `full` turns on a wire feature and also dep:sqlx",
+    );
+    // The advised split makes it visible to the walk.
+    repo.domain_deps(
+        deps,
+        &format!("{features}full = [\"openapi\", \"store\"]\nstore = [\"dep:sqlx\"]\n"),
+    );
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(&err, "domain reaches sqlx, an infrastructure crate");
+}
+
+#[test]
 fn fails_on_a_forbidden_crate_behind_a_build_dependency() {
     let repo = Repo::new("build", CORE);
     repo.domain_deps(

@@ -20,7 +20,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::{self, ConfigError, Exception, Forbidden, Hexagonal, Lang, Module};
-use crate::report::{Report, exit};
+use crate::report::{Report, exit, see};
 use crate::support::paths::normalize;
 use crate::support::process;
 
@@ -75,6 +75,18 @@ pub enum ArchError {
         .module.display(), .names.join(", ")
     )]
     StrayWire { module: PathBuf, names: Vec<String> },
+    #[error(
+        "{PREFIX}: {}: {member} feature `{feature}` turns on a wire feature and also {}, \
+         which no other feature names, so nothing checks it. Move it to the wire feature \
+         if it belongs there, or to a feature of its own that `{feature}` includes — {}",
+        .module.display(), .entries.join(", "), see("hexagonal-boundaries")
+    )]
+    MixedFeature {
+        module: PathBuf,
+        member: String,
+        feature: String,
+        entries: Vec<String>,
+    },
 }
 
 impl ArchError {
@@ -86,9 +98,10 @@ impl ArchError {
             | Self::UnexpectedTree { .. }
             | Self::ReadManifest { .. }
             | Self::ParseManifest { .. } => exit::CANNOT_ANSWER,
-            Self::NoDeclaration { .. } | Self::UnknownCore { .. } | Self::StrayWire { .. } => {
-                exit::VIOLATION
-            }
+            Self::NoDeclaration { .. }
+            | Self::UnknownCore { .. }
+            | Self::StrayWire { .. }
+            | Self::MixedFeature { .. } => exit::VIOLATION,
         }
     }
 }
@@ -288,6 +301,7 @@ fn check_module(
             names: stray,
         });
     }
+    refuse_mixed(module, &tables, &hex.wire_features)?;
     let reasons = forbidden(builtin, hex);
     let forbidden: BTreeSet<&str> = reasons.keys().map(String::as_str).collect();
     let mut hits = Vec::new();
@@ -298,6 +312,26 @@ fn check_module(
         hits.extend(walk(name, &tree, &members, &hex.core, &forbidden));
     }
     Ok(sort_hits(module, hex, hits, reasons))
+}
+
+/// A feature that includes a wire one is off, so a dependency only it names is never
+/// walked: a default build could pull `sqlx` in under a green. Refused, not guessed.
+fn refuse_mixed(
+    module: &Module,
+    tables: &BTreeMap<String, Features>,
+    wire: &[String],
+) -> Result<(), ArchError> {
+    for (member, table) in tables {
+        if let Some((feature, entries)) = mixed_feature(table, wire) {
+            return Err(ArchError::MixedFeature {
+                module: module.path.clone(),
+                member: member.clone(),
+                feature,
+                entries,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Where cargo runs: the module path under the root, the root itself for `.`, so a
@@ -521,6 +555,29 @@ fn enabled_features(table: &Features, wire: &[String]) -> Vec<String> {
         .filter(|f| !reaches_wire(table, f, wire, &mut BTreeSet::new()))
         .cloned()
         .collect()
+}
+
+/// The first feature that is off for including a wire one, yet names a dependency
+/// (`dep:x`, `x/feat`) that neither an enabled feature nor a wire one names.
+fn mixed_feature(table: &Features, wire: &[String]) -> Option<(String, Vec<String>)> {
+    let on = enabled_features(table, wire);
+    let covered: BTreeSet<&String> = on
+        .iter()
+        .chain(wire)
+        .filter_map(|f| table.get(f))
+        .flatten()
+        .collect();
+    table
+        .iter()
+        .filter(|(f, _)| !on.contains(f) && !wire.contains(f))
+        .find_map(|(f, entries)| {
+            let hidden: Vec<String> = entries
+                .iter()
+                .filter(|e| e.contains([':', '/']) && !covered.contains(e))
+                .cloned()
+                .collect();
+            (!hidden.is_empty()).then(|| (f.clone(), hidden))
+        })
 }
 
 /// A feature that includes a wire feature — `default`, an umbrella `full` — would turn
