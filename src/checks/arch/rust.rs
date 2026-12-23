@@ -326,7 +326,7 @@ impl Member<'_> {
     fn hits(&self, wire: &[String]) -> Result<Vec<Hit>, ArchError> {
         let text = self.tree(&enabled_features(self.features, wire))?;
         let checked = Graph::parse(&text);
-        let hits = self.walk(&checked, None);
+        let hits = self.walk(&checked, &[]);
         let wire: Vec<String> = wire
             .iter()
             .filter(|f| self.features.contains_key(*f))
@@ -335,20 +335,19 @@ impl Member<'_> {
         if wire.is_empty() {
             return Ok(once_per_crate(hits));
         }
-        let hidden = self.hidden_hits(&checked, &wire)?;
+        let hidden = self.hidden_hits(checked, &wire)?;
         Ok(once_per_crate(hits.into_iter().chain(hidden)))
     }
 
     /// What only a mix of features brings in. A feature that includes a wire one
     /// (`full = ["openapi", "dep:sqlx"]`) is off with it, so the checked tree misses what
     /// it adds, and so do the wire features alone. With everything on it shows: a path
-    /// that takes an edge neither of them has.
-    fn hidden_hits(&self, checked: &Graph, wire: &[String]) -> Result<Vec<Hit>, ArchError> {
-        let text = self.tree(wire)?;
-        let mut known = checked.edges();
-        known.extend(Graph::parse(&text).edges());
+    /// neither of them has.
+    fn hidden_hits(&self, checked: Graph, wire: &[String]) -> Result<Vec<Hit>, ArchError> {
+        let wire = self.tree(wire)?;
         let all: Vec<String> = self.features.keys().cloned().collect();
-        Ok(self.walk(&Graph::parse(&self.tree(&all)?), Some(&known)))
+        let all = self.tree(&all)?;
+        Ok(self.walk(&Graph::parse(&all), &[checked, Graph::parse(&wire)]))
     }
 
     /// The package's dependency tree with exactly `features` on.
@@ -358,7 +357,7 @@ impl Member<'_> {
         Ok(tree)
     }
 
-    fn walk(&self, graph: &Graph, known: Option<&BTreeSet<Edge>>) -> Vec<Hit> {
+    fn walk(&self, graph: &Graph, known: &[Graph]) -> Vec<Hit> {
         walk(graph, known, |dep| {
             if self.forbidden.contains(dep) {
                 Some(Kind::Infrastructure)
@@ -640,9 +639,6 @@ fn reaches_wire<'a>(
     })
 }
 
-/// A package and one it names, each with version and source.
-type Edge = (String, String);
-
 /// `cargo tree --prefix depth --format "{p}|{f}"` output. A node is a package with its
 /// features: resolver 2 can build one version twice, with a different subtree each time.
 /// Cargo prints a shared subtree once and marks the other places `(*)`, so the lines
@@ -672,42 +668,47 @@ impl<'t> Graph<'t> {
         }
     }
 
-    /// Features left out: they differ between two trees of the same package.
-    fn edges(&self) -> BTreeSet<Edge> {
-        self.children
-            .iter()
-            .flat_map(|(parent, nodes)| nodes.iter().map(|node| edge(parent, node)))
-            .collect()
+    fn children(&self, node: &str) -> impl Iterator<Item = &'t str> {
+        self.children.get(node).into_iter().flatten().copied()
     }
 }
 
-fn edge(parent: &str, node: &str) -> Edge {
-    (package(parent).to_owned(), package(node).to_owned())
-}
-
 /// Each forbidden package the root reaches, by a shortest path. Nothing below one is
-/// followed. With `known`, only a path that takes an edge outside it counts.
-fn walk(
-    graph: &Graph,
-    known: Option<&BTreeSet<Edge>>,
+/// followed. A path some `known` graph has whole, package by package, does not count:
+/// sharing only its edges would let two harmless halves hide a new path.
+fn walk<'t>(
+    graph: &Graph<'t>,
+    known: &[Graph<'t>],
     kind_of: impl Fn(&str) -> Option<Kind>,
 ) -> Vec<Hit> {
+    // Where the same path leads in each known graph. Features are left out of the
+    // comparison, since they differ between trees; one path can then lead to two nodes.
+    let roots: BTreeSet<(usize, &str)> = known
+        .iter()
+        .enumerate()
+        .filter_map(|(i, g)| Some((i, g.root?)))
+        .collect();
     let mut hits = Vec::new();
     let mut seen = BTreeSet::new();
-    let mut queue: VecDeque<(Vec<&str>, bool)> = VecDeque::new();
-    queue.extend(graph.root.map(|root| (vec![root], known.is_none())));
-    while let Some((path, counts)) = queue.pop_front() {
+    let mut queue = VecDeque::new();
+    queue.extend(graph.root.map(|root| (vec![root], roots)));
+    while let Some((path, places)) = queue.pop_front() {
         let parent = path.last().copied().unwrap_or_default();
-        for node in graph.children.get(parent).into_iter().flatten().copied() {
-            let counts = counts || known.is_some_and(|k| !k.contains(&edge(parent, node)));
+        for node in graph.children(parent) {
+            let places: BTreeSet<(usize, &str)> = places
+                .iter()
+                .filter_map(|(i, place)| Some((*i, known.get(*i)?.children(place))))
+                .flat_map(|(i, nodes)| nodes.map(move |n| (i, n)))
+                .filter(|(_, n)| package(n) == package(node))
+                .collect();
             let mut path = path.clone();
             path.push(node);
             match kind_of(package_name(node)) {
-                Some(kind) if counts => hits.push(hit(&path, kind, known.is_some())),
+                Some(kind) if places.is_empty() => hits.push(hit(&path, kind, !known.is_empty())),
                 Some(_) => {}
                 None => {
-                    if seen.insert((node, counts)) {
-                        queue.push_back((path, counts));
+                    if seen.insert((node, places.clone())) {
+                        queue.push_back((path, places));
                     }
                 }
             }
