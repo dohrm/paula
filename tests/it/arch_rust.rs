@@ -389,6 +389,24 @@ fn passes_a_mixed_feature_that_reaches_nothing_forbidden() {
     let (code, _, err) = repo.run();
     assert_eq!(code, Some(1), "{err}");
     assert_contains(&err, "domain → lib → sqlx");
+    // One package path twice: `openapi` builds lib with `db` for our build script only.
+    repo.domain_deps(
+        LIB,
+        "\n[build-dependencies]\n\
+         lib = { path = \"../vendor/lib\", features = [\"db\"], optional = true }\n\n\
+         [features]\nopenapi = [\"dep:lib\"]\nfull = [\"openapi\"]\n",
+    );
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(0), "{err}");
+    repo.domain_deps(
+        LIB,
+        "\n[build-dependencies]\n\
+         lib = { path = \"../vendor/lib\", features = [\"db\"], optional = true }\n\n\
+         [features]\nopenapi = [\"dep:lib\"]\nfull = [\"openapi\", \"lib/db\"]\n",
+    );
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(&err, "domain → lib → sqlx");
 }
 
 #[test]

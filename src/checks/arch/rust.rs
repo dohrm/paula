@@ -324,9 +324,8 @@ struct Member<'a> {
 
 impl Member<'_> {
     fn hits(&self, wire: &[String]) -> Result<Vec<Hit>, ArchError> {
-        let text = self.tree(&enabled_features(self.features, wire))?;
-        let checked = Graph::parse(&text);
-        let hits = self.walk(&checked, &[]);
+        let on = enabled_features(self.features, wire);
+        let hits = self.walk(&Graph::parse(&self.tree(&on, ALL_EDGES)?), &[]);
         let wire: Vec<String> = wire
             .iter()
             .filter(|f| self.features.contains_key(*f))
@@ -335,24 +334,34 @@ impl Member<'_> {
         if wire.is_empty() {
             return Ok(once_per_crate(hits));
         }
-        let hidden = self.hidden_hits(checked, &wire)?;
-        Ok(once_per_crate(hits.into_iter().chain(hidden)))
+        // Normal edges alone first: resolver 2 can build a dependency for the build script
+        // with features ours does not have, and that path must not stand in for ours.
+        let normal = self.hidden_hits(&on, &wire, NORMAL_EDGES)?;
+        let all = self.hidden_hits(&on, &wire, ALL_EDGES)?;
+        Ok(once_per_crate(hits.into_iter().chain(normal).chain(all)))
     }
 
     /// What only a mix of features brings in. A feature that includes a wire one
     /// (`full = ["openapi", "dep:sqlx"]`) is off with it, so the checked tree misses what
     /// it adds, and so do the wire features alone. With everything on it shows: a path
     /// neither of them has.
-    fn hidden_hits(&self, checked: Graph, wire: &[String]) -> Result<Vec<Hit>, ArchError> {
-        let wire = self.tree(wire)?;
+    fn hidden_hits(
+        &self,
+        on: &[String],
+        wire: &[String],
+        edges: &str,
+    ) -> Result<Vec<Hit>, ArchError> {
+        let checked = self.tree(on, edges)?;
+        let wire = self.tree(wire, edges)?;
         let all: Vec<String> = self.features.keys().cloned().collect();
-        let all = self.tree(&all)?;
-        Ok(self.walk(&Graph::parse(&all), &[checked, Graph::parse(&wire)]))
+        let all = self.tree(&all, edges)?;
+        let known = [Graph::parse(&checked), Graph::parse(&wire)];
+        Ok(self.walk(&Graph::parse(&all), &known))
     }
 
     /// The package's dependency tree with exactly `features` on.
-    fn tree(&self, features: &[String]) -> Result<String, ArchError> {
-        let tree = cargo(self.dir, &tree_args(self.name, features))?;
+    fn tree(&self, features: &[String], edges: &str) -> Result<String, ArchError> {
+        let tree = cargo(self.dir, &tree_args(self.name, features, edges))?;
         rooted_at(self.dir, self.name, &tree)?;
         Ok(tree)
     }
@@ -454,13 +463,16 @@ fn sort_hits(
     }
 }
 
-fn tree_args(name: &str, features: &[String]) -> Vec<String> {
+const ALL_EDGES: &str = "normal,build";
+const NORMAL_EDGES: &str = "normal";
+
+fn tree_args(name: &str, features: &[String], edges: &str) -> Vec<String> {
     let mut args: Vec<String> = [
         "tree",
         "-p",
         name,
         "-e",
-        "normal,build",
+        edges,
         "--target",
         "all",
         "--no-default-features",
@@ -673,8 +685,8 @@ impl<'t> Graph<'t> {
     }
 }
 
-/// Each forbidden package the root reaches, by a shortest path. Nothing below one is
-/// followed. A path some `known` graph has whole, package by package, does not count:
+/// Each forbidden package the root reaches, by a shortest path. Nothing below a reported
+/// one is followed. A path some `known` graph has whole, package by package, does not count:
 /// sharing only its edges would let two harmless halves hide a new path.
 fn walk<'t>(
     graph: &Graph<'t>,
@@ -705,8 +717,8 @@ fn walk<'t>(
             path.push(node);
             match kind_of(package_name(node)) {
                 Some(kind) if places.is_empty() => hits.push(hit(&path, kind, !known.is_empty())),
-                Some(_) => {}
-                None => {
+                // A known forbidden crate may still gain another one below it.
+                Some(_) | None => {
                     if seen.insert((node, places.clone())) {
                         queue.push_back((path, places));
                     }
