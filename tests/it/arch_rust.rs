@@ -381,6 +381,14 @@ fn passes_a_mixed_feature_that_reaches_nothing_forbidden() {
         let (code, _, err) = repo.run();
         assert_eq!(code, Some(0), "{features}\n{err}");
     }
+    // The same two builds of lib, but a mix turns `db` on in ours.
+    repo.domain_deps(
+        twice,
+        "\n[features]\nopenapi = [\"dep:bson\"]\nfull = [\"openapi\", \"lib/db\"]\n",
+    );
+    let (code, _, err) = repo.run();
+    assert_eq!(code, Some(1), "{err}");
+    assert_contains(&err, "domain → lib → sqlx");
 }
 
 #[test]

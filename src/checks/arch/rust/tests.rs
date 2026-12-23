@@ -82,9 +82,9 @@ cycle2 = ["cycle"]
     assert_eq!(on, names(&["cycle", "cycle2", "other"]));
 }
 
-fn paths(tree: &str, known: Option<&str>) -> Vec<String> {
-    let known = known.map(|t| Graph::parse(t).edges());
-    walk(&Graph::parse(tree), known.as_ref(), |dep| match dep {
+fn paths(tree: &str, known: &[&str]) -> Vec<String> {
+    let known: Vec<Graph> = known.iter().map(|t| Graph::parse(t)).collect();
+    walk(&Graph::parse(tree), &known, |dep| match dep {
         "bson" | "sqlx" | "hyper" => Some(Kind::Infrastructure),
         "adapter" => Some(Kind::Adapter),
         _ => None,
@@ -98,7 +98,7 @@ fn paths(tree: &str, known: Option<&str>) -> Vec<String> {
 fn walk_gives_every_forbidden_edge_and_nothing_below_one() {
     let tree = "0domain v0.1.0|\n1orm v0.1.0|\n2sqlx v0.1.0|\n3hyper v1.0.0|\n1sqlx v0.1.0| (*)\n1adapter v0.1.0|\n1clean v0.1.0|\n";
     assert_eq!(
-        paths(tree, None),
+        paths(tree, &[]),
         ["domain sqlx", "domain adapter", "domain orm sqlx"]
     );
 }
@@ -107,21 +107,26 @@ fn walk_gives_every_forbidden_edge_and_nothing_below_one() {
 fn walk_follows_a_subtree_cargo_printed_under_a_forbidden_crate() {
     let tree =
         "0domain v0.1.0|\n1bson v0.1.0|\n2lib v0.1.0|db\n3sqlx v0.1.0|\n1lib v0.1.0|db (*)\n";
-    assert_eq!(paths(tree, None), ["domain bson", "domain lib sqlx"]);
+    assert_eq!(paths(tree, &[]), ["domain bson", "domain lib sqlx"]);
 }
 
 #[test]
 fn walk_keeps_one_version_built_twice_with_different_features_apart() {
     let tree = "0domain v0.1.0|\n1bson v0.1.0|\n2lib v0.1.0|db\n3sqlx v0.1.0|\n1lib v0.1.0|\n";
-    assert_eq!(paths(tree, None), ["domain bson"]);
+    assert_eq!(paths(tree, &[]), ["domain bson"]);
 }
 
 #[test]
-fn walk_counts_only_a_path_with_an_unknown_edge() {
+fn walk_counts_only_a_path_no_known_graph_has_whole() {
     let wire = "0domain v0.1.0|\n1utoipa v0.1.0|\n2helper v0.1.0|\n3sqlx v0.1.0|\n";
     let all = format!("{wire}1helper v0.1.0| (*)\n");
-    assert!(paths(wire, Some(wire)).is_empty());
-    assert_eq!(paths(&all, Some(wire)), ["domain helper sqlx"]);
+    assert!(paths(wire, &[wire]).is_empty());
+    assert_eq!(paths(&all, &[wire]), ["domain helper sqlx"]);
+    // Each edge is known, the path is not: `lib` had no `db` where the domain names it.
+    let checked = "0domain v0.1.0|\n1lib v0.1.0|\n";
+    let wire = "0domain v0.1.0|\n1tool v0.1.0|\n2lib v0.1.0|db\n3sqlx v0.1.0|\n1lib v0.1.0|\n";
+    let all = "0domain v0.1.0|\n1tool v0.1.0|\n2lib v0.1.0|db\n3sqlx v0.1.0|\n1lib v0.1.0|db (*)\n";
+    assert_eq!(paths(all, &[checked, wire]), ["domain lib sqlx"]);
 }
 
 #[test]
