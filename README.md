@@ -16,7 +16,8 @@ The stable surface is the command names, the exit codes and `paula.toml`.
 | 1 | at least one violation |
 | 2 | cannot answer (unreadable input, a tool that failed) |
 
-Every command ends with one verdict line starting with its name (`adr check: …`).
+Checks end with a verdict starting with the command name (`adr check: …`).
+Successful template exports write only Markdown to stdout.
 Why each rule exists: [docs/checks.md](docs/checks.md).
 
 A repository someone else owns, and no `safe.directory` covers, is refused with exit 2,
@@ -66,7 +67,12 @@ dirs, budgets, ADR statuses, forbidden crates — lives in
 | Command | Status |
 |---|---|
 | `paula config check` | available |
-| `paula adr check [--strict]` | available, ported from claude-rules `adr-check.mjs` |
+| `paula adr check [--strict] [--format]` | available, ported from claude-rules `adr-check.mjs` |
+| `paula adr schema`, `paula prd schema` | show the effective document contracts |
+| `paula adr template`, `paula prd template [index\|capability]` | export a Markdown skeleton |
+| `paula adr new <title>` | create a numbered proposal |
+| `paula prd new [--capability] <title>` | create a PRD or append a new capability |
+| `paula prd check [--strict] [--format]` | check just the PRD |
 | `paula adr retired [NNNN]` | available: records deleted from the corpus, read from git history |
 | `paula docs check [--strict]` | available, ported from `docs-check.mjs` + `experience-check.mjs` |
 | `paula arch rust` | available, ported from `hexagonal-check.mjs` |
@@ -82,6 +88,39 @@ exception that matches nothing fails, so a hole never outlives its cause. No suc
 module declared fails too: a green that checked nothing is a lie.
 
 Each V0 port uses the claude-rules script as its oracle: same fixtures, same verdict.
+
+## Authoring decisions and requirements
+
+Use `schema` to see effective limits and section order. Use `template` to
+preview the Markdown without reserving an ID. Only `new` writes documents.
+Run these examples from a project root or pass `--root <dir>`.
+
+```bash
+paula adr schema
+paula adr template
+paula adr new "Store fees in cents"
+# Fill in the four sections in the new proposal.
+paula adr check --format --strict
+
+paula prd schema
+paula prd template capability
+paula prd new "Parking"
+paula prd new --capability "Price a stay"
+# Fill in PRD.md, including the Purpose cell, and the linked capability.
+paula prd check --format --strict
+```
+
+Drafts are deliberately incomplete. `--format` checks structure and content
+presence. `--strict` separately promotes warnings. Existing `docs check`
+and `adr check` calls retain their behavior. See the [ADR rules](docs/checks.md#adr-format)
+and [PRD rules](docs/checks.md#prd-format) for supported Markdown.
+
+Creation requires a directory relative to the selected root, without parent
+traversal or symlinks. Paula never stages or commits files. Concurrent Paula
+writers share a directory lock. Avoid editing the index during generation.
+Paula checks for intervening edits before replacing the index, but other
+editors do not participate in its lock. A crash between publishing the unit
+and replacing the index can leave an orphan. Recover its row before retrying.
 
 ## Demos and benchmarks
 

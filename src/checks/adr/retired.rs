@@ -116,7 +116,7 @@ fn retired_records(
 }
 
 /// `0007` from a record file name.
-fn number(name: &str) -> Option<String> {
+pub(super) fn number(name: &str) -> Option<String> {
     RECORD_NAME
         .captures(name)
         .and_then(|c| c.get(1))

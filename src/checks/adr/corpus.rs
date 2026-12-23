@@ -137,16 +137,24 @@ pub(super) fn read_record(
     corpus: &Corpus,
     guard: &Guard<'_>,
     name: &str,
+    format: Option<&mut super::contract::Validation>,
 ) -> Result<Record, AdrError> {
     let path = corpus.path.join(name);
     let text = fs::read_to_string(&path).map_err(|source| AdrError::ReadRecord { path, source })?;
     let words = text.split_whitespace().count();
     let shown = corpus.shown(name);
+    let visible;
+    let headings = if let Some(check) = format {
+        visible = check.record(corpus, name, &text);
+        &visible
+    } else {
+        &text
+    };
     let record = Record {
         words,
         oversized: corpus.ceiling().is_some_and(|c| words > c as usize),
-        invented: odd_sections(&text, &corpus.builtin.section_keywords),
-        problem: status_problem(corpus, guard, (&shown, name), &text)?,
+        invented: odd_sections(headings, &corpus.builtin.section_keywords),
+        problem: status_problem(corpus, guard, (&shown, name), &text, headings)?,
     };
     tracing::trace!(record = %shown, words, oversized = record.oversized, status_problem = record.problem.is_some(), "record read");
     Ok(record)

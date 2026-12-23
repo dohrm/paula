@@ -10,6 +10,7 @@ pub mod adr;
 pub mod arch;
 pub mod config;
 pub mod docs;
+pub mod prd;
 
 /// `Some` when no check can answer: the built-in defaults do not parse (a broken
 /// build), or `--root` names no directory — read as an empty repository, a missing

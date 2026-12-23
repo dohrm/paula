@@ -172,3 +172,89 @@ fn history(repo: &Fixture) {
         "",
     );
 }
+
+/// Only the read-only validations repeat under just bench.
+fn generate(repo: &Fixture, args: &[&str]) {
+    let run = repo.paula(args);
+    assert_eq!(run.code, Some(0), "{}", run.out);
+    println!("$ paula {}\n{}", args.join(" "), run.out);
+}
+
+#[test]
+fn proposals() {
+    let repo = project("rust/parking");
+    generate(&repo, &["adr", "new", "Use integer cents"]);
+    let command = "adr check --format --strict";
+    check(&repo, command, 1, "2 record(s)", "empty section 'Context'");
+    let path = "docs/adr/0002-use-integer-cents.md";
+    let draft = fs::read_to_string(repo.path(path)).unwrap();
+    let filled = draft
+        .replace(
+            "## Context",
+            "## Context\nMachines must agree on exact fees.",
+        )
+        .replace(
+            "## Decision",
+            "## Decision\nCalculate prices in whole cents.",
+        )
+        .replace(
+            "## Consequences",
+            "## Consequences\nThe display converts cents to euros.",
+        )
+        .replace(
+            "## Alternatives considered",
+            "## Alternatives considered\nFractional euros would require rounding.",
+        );
+    repo.write(path, &filled);
+    check(&repo, command, 0, "2 decision record(s) in order", "");
+}
+
+#[test]
+fn requirements() {
+    let repo = project("editorial");
+    generate(&repo, &["prd", "new", "Newsletter"]);
+    for (name, file, story) in [
+        ("Review", "01-review", "Editors preview the issue."),
+        ("Publication", "02-publication", "Editors publish issues."),
+    ] {
+        generate(&repo, &["prd", "new", "--capability", name]);
+        let path = format!("docs/prd/{file}.md");
+        let draft = fs::read_to_string(repo.path(&path)).unwrap();
+        let filled = draft
+            .replace("<!-- For whom, and to what end? -->", story)
+            .replace("<!-- As a …, I want … so that … -->", story)
+            .replace(
+                "## Behavior decisions",
+                "## Behavior decisions\nRequire editorial approval.",
+            )
+            .replace(
+                "## Out of scope for this capability",
+                "## Out of scope for this capability\nMailing list management.",
+            );
+        repo.write(&path, &filled);
+    }
+    let path = "docs/PRD.md";
+    let index = fs::read_to_string(repo.path(path))
+        .unwrap()
+        .replace("| | Not started", "| Editors prepare issues | Not started")
+        .replace(
+            "## Problem",
+            "## Problem\nUnreviewed copy reaches subscribers.",
+        )
+        .replace("## Solution", "## Solution\nReview before publication.")
+        .replace("## Target User", "## Target User\nEditors.")
+        .replace(
+            "## Success Criteria",
+            "## Success Criteria\nEvery published issue has an approval.",
+        )
+        .replace("## Out of Scope", "## Out of Scope\nPayments.")
+        .replace(
+            "## Additional Notes",
+            "## Additional Notes\nNo external delivery service.",
+        );
+    let command = "prd check --format --strict";
+    repo.write(path, &index.replace("US-02", "US-02–03"));
+    check(&repo, command, 1, "", "story IDs differ");
+    repo.write(path, &index);
+    check(&repo, command, 0, "prd check: docs/ in order", "");
+}

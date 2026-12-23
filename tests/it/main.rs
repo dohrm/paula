@@ -1,9 +1,11 @@
 mod adr_check;
+mod adr_format;
 mod arch_rust;
 mod config_check;
 mod demo;
 mod docs_check;
 mod fixture;
 mod missing_root;
+mod prd;
 mod stream_order;
 mod trace;
