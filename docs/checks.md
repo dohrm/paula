@@ -113,8 +113,8 @@ framework or transport. Each core package is resolved alone, so a feature an
 adapter enables cannot hide behind a clean core. A stale exception fails so a
 tolerated hole never outlives its cause.
 
-A feature that includes a wire feature is switched off with it. If it also names
-a dependency nothing else names (`full = ["openapi", "dep:sqlx"]`), that
-dependency would go unchecked while a default build compiles it, so the check
-fails. Give the dependency its own feature: `store = ["dep:sqlx"]`, then
-`full = ["openapi", "store"]`.
+A wire feature may bring in a crate the core could not otherwise reach. A mix may
+not: with `full = ["openapi", "dep:sqlx"]`, a default build compiles sqlx although
+neither the core nor `openapi` alone does. The check resolves the package without
+its wire features, with them alone, then with everything on, and fails on what
+only the last one reaches.

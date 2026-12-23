@@ -5,7 +5,9 @@
 //! graph unifies features, so an adapter enabling `lib/db` would show `sqlx` under a
 //! clean core. Every feature of the member is on except the declared wire ones, so an
 //! optional dependency counts, while a derive that plugs on the data model
-//! (`utoipa::ToSchema`) may stay behind its wire feature. `{p}` names PACKAGES, so
+//! (`utoipa::ToSchema`) may stay behind its wire feature. What a wire feature only
+//! brings in together with another one is still a violation: cargo resolves that too,
+//! see [`hidden_hits`]. `{p}` names PACKAGES, so
 //! `db = { package = "sqlx" }` is still sqlx. The walk is transitive over normal and
 //! build edges on every target; dev-dependencies are out, so a core test may drive an
 //! adapter.
@@ -20,7 +22,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::{self, ConfigError, Exception, Forbidden, Hexagonal, Lang, Module};
-use crate::report::{Report, exit, see};
+use crate::report::{Report, exit};
 use crate::support::paths::normalize;
 use crate::support::process;
 
@@ -75,18 +77,6 @@ pub enum ArchError {
         .module.display(), .names.join(", ")
     )]
     StrayWire { module: PathBuf, names: Vec<String> },
-    #[error(
-        "{PREFIX}: {}: {member} feature `{feature}` turns on a wire feature and also {}, \
-         which no other feature names, so nothing checks it. Move it to the wire feature \
-         if it belongs there, or to a feature of its own that `{feature}` includes — {}",
-        .module.display(), .entries.join(", "), see("hexagonal-boundaries")
-    )]
-    MixedFeature {
-        module: PathBuf,
-        member: String,
-        feature: String,
-        entries: Vec<String>,
-    },
 }
 
 impl ArchError {
@@ -98,10 +88,9 @@ impl ArchError {
             | Self::UnexpectedTree { .. }
             | Self::ReadManifest { .. }
             | Self::ParseManifest { .. } => exit::CANNOT_ANSWER,
-            Self::NoDeclaration { .. }
-            | Self::UnknownCore { .. }
-            | Self::StrayWire { .. }
-            | Self::MixedFeature { .. } => exit::VIOLATION,
+            Self::NoDeclaration { .. } | Self::UnknownCore { .. } | Self::StrayWire { .. } => {
+                exit::VIOLATION
+            }
         }
     }
 }
@@ -120,6 +109,16 @@ pub struct Hit {
     pub dep: String,
     pub kind: Kind,
     pub path: Vec<String>,
+    /// Reached only when a wire feature and another one are on together.
+    pub mixed: bool,
+}
+
+impl Hit {
+    /// The forbidden crate and the package that names it.
+    fn edge(&self) -> (Option<String>, String) {
+        let parent = self.path.iter().rev().nth(1).cloned();
+        (parent, self.dep.clone())
+    }
 }
 
 #[derive(Debug)]
@@ -214,7 +213,10 @@ fn render_violations(m: &ModuleReport, err: &mut String) {
             Kind::Infrastructure => "an infrastructure crate",
             Kind::Adapter => "a non-core workspace member (an adapter)",
         };
-        let path = hit.path.join(" → ");
+        let mut path = hit.path.join(" → ");
+        if hit.mixed {
+            path.push_str(" (only when a wire feature and another one are both on)");
+        }
         let because = match (hit.kind, m.reasons.get(&hit.dep)) {
             (Kind::Infrastructure, Some(reason)) => format!(" ({reason})"),
             (Kind::Infrastructure, None) | (Kind::Adapter, _) => String::new(),
@@ -301,37 +303,79 @@ fn check_module(
             names: stray,
         });
     }
-    refuse_mixed(module, &tables, &hex.wire_features)?;
     let reasons = forbidden(builtin, hex);
     let forbidden: BTreeSet<&str> = reasons.keys().map(String::as_str).collect();
     let mut hits = Vec::new();
     for (name, table) in &tables {
-        let features = enabled_features(table, &hex.wire_features);
-        let tree = cargo(&dir, &tree_args(name, &features))?;
-        rooted_at(&dir, name, &tree)?;
-        hits.extend(walk(name, &tree, &members, &hex.core, &forbidden));
+        let member = Member {
+            dir: &dir,
+            name,
+            features: table,
+            members: &members,
+            core: &hex.core,
+            forbidden: &forbidden,
+        };
+        hits.extend(member.hits(&hex.wire_features)?);
     }
     Ok(sort_hits(module, hex, hits, reasons))
 }
 
-/// A feature that includes a wire one is off, so a dependency only it names is never
-/// walked: a default build could pull `sqlx` in under a green. Refused, not guessed.
-fn refuse_mixed(
-    module: &Module,
-    tables: &BTreeMap<String, Features>,
-    wire: &[String],
-) -> Result<(), ArchError> {
-    for (member, table) in tables {
-        if let Some((feature, entries)) = mixed_feature(table, wire) {
-            return Err(ArchError::MixedFeature {
-                module: module.path.clone(),
-                member: member.clone(),
-                feature,
-                entries,
-            });
-        }
+/// One core package, and what its dependency trees are read against.
+struct Member<'a> {
+    dir: &'a Path,
+    name: &'a str,
+    features: &'a Features,
+    members: &'a BTreeMap<String, PathBuf>,
+    core: &'a [String],
+    forbidden: &'a BTreeSet<&'a str>,
+}
+
+impl Member<'_> {
+    fn hits(&self, wire: &[String]) -> Result<Vec<Hit>, ArchError> {
+        let checked = self.edges(&enabled_features(self.features, wire))?;
+        let wire: Vec<String> = wire
+            .iter()
+            .filter(|f| self.features.contains_key(*f))
+            .cloned()
+            .collect();
+        let hidden = if wire.is_empty() {
+            Vec::new()
+        } else {
+            let all: Vec<String> = self.features.keys().cloned().collect();
+            hidden_hits(self.edges(&all)?, &checked, &self.edges(&wire)?)
+        };
+        Ok(once_per_crate(checked.into_iter().chain(hidden)))
     }
-    Ok(())
+
+    /// Every forbidden edge of the package's tree with exactly `features` on.
+    fn edges(&self, features: &[String]) -> Result<Vec<Hit>, ArchError> {
+        let tree = cargo(self.dir, &tree_args(self.name, features))?;
+        rooted_at(self.dir, self.name, &tree)?;
+        Ok(walk(
+            self.name,
+            &tree,
+            self.members,
+            self.core,
+            self.forbidden,
+        ))
+    }
+}
+
+/// The edges only a mix of features brings in. A feature that includes a wire one
+/// (`full = ["openapi", "dep:sqlx"]`) is off with it, so the first tree misses what it
+/// adds; the wire features alone miss it as well. With everything on, it shows.
+fn hidden_hits(all: Vec<Hit>, checked: &[Hit], wire: &[Hit]) -> Vec<Hit> {
+    let known: BTreeSet<_> = checked.iter().chain(wire).map(Hit::edge).collect();
+    all.into_iter()
+        .filter(|h| !known.contains(&h.edge()))
+        .map(|h| Hit { mixed: true, ..h })
+        .collect()
+}
+
+/// Each crate is reported once per core package, by the first path that reaches it.
+fn once_per_crate(hits: impl Iterator<Item = Hit>) -> Vec<Hit> {
+    let mut seen = BTreeSet::new();
+    hits.filter(|h| seen.insert(h.dep.clone())).collect()
 }
 
 /// Where cargo runs: the module path under the root, the root itself for `.`, so a
@@ -487,8 +531,7 @@ fn parse_member(line: &str) -> Option<(String, PathBuf)> {
 type Features = BTreeMap<String, Vec<String>>;
 
 /// The manifest's `[features]`, plus the implicit feature cargo creates for each
-/// optional dependency no feature names as `dep:<name>`. A feature forwarded to a
-/// dev-dependency is left out: it reaches no walked edge.
+/// optional dependency no feature names as `dep:<name>`.
 fn declared_features(manifest: &Path) -> Result<Features, ArchError> {
     let text = fs::read_to_string(manifest).map_err(|source| ArchError::ReadManifest {
         path: manifest.to_path_buf(),
@@ -519,14 +562,6 @@ fn features_of(manifest: &toml::Table) -> Features {
                 sections.push(deps);
             }
         }
-    }
-    for entries in features.values_mut() {
-        entries.retain(|e| {
-            e.split_once('/').is_none_or(|(dep, _)| {
-                let dep = dep.strip_suffix('?').unwrap_or(dep);
-                sections.iter().any(|deps| deps.contains_key(dep))
-            })
-        });
     }
     for deps in sections {
         for (name, spec) in deps {
@@ -566,30 +601,6 @@ fn enabled_features(table: &Features, wire: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The first feature that is off for including a wire one, yet names a dependency
-/// (`dep:x`, `x/feat`) that neither an enabled feature nor a wire one names. `x/feat`
-/// turns x on, so it covers `dep:x`; the weak `x?/feat` does not.
-fn mixed_feature(table: &Features, wire: &[String]) -> Option<(String, Vec<String>)> {
-    let on = enabled_features(table, wire);
-    let named = || on.iter().chain(wire).filter_map(|f| table.get(f)).flatten();
-    let activated = named()
-        .filter_map(|e| e.split_once('/'))
-        .filter(|(dep, _)| !dep.ends_with('?'))
-        .map(|(dep, _)| format!("dep:{dep}"));
-    let covered: BTreeSet<String> = named().cloned().chain(activated).collect();
-    table
-        .iter()
-        .filter(|(f, _)| !on.contains(f) && !wire.contains(f))
-        .find_map(|(f, entries)| {
-            let hidden: Vec<String> = entries
-                .iter()
-                .filter(|e| e.contains([':', '/']) && !covered.contains(*e))
-                .cloned()
-                .collect();
-            (!hidden.is_empty()).then(|| (f.clone(), hidden))
-        })
-}
-
 /// A feature that includes a wire feature — `default`, an umbrella `full` — would turn
 /// it back on. Only plain names include features: `dep:x` and `x/feat` name dependencies.
 fn reaches_wire<'a>(
@@ -614,7 +625,7 @@ fn reaches_wire<'a>(
 
 /// Walks `cargo tree --prefix depth --format {p}` output. The path to a line is the
 /// last name seen at each shallower depth. Below a hit, nothing more is reported;
-/// each crate is reported once per core package.
+/// each edge is reported once.
 fn walk(
     core_name: &str,
     tree: &str,
@@ -644,13 +655,15 @@ fn walk(
             continue;
         };
         skip_below = depth;
-        if seen.insert(dep.to_owned()) {
-            hits.push(Hit {
-                core: core_name.to_owned(),
-                dep: dep.to_owned(),
-                kind,
-                path: path.clone(),
-            });
+        let hit = Hit {
+            core: core_name.to_owned(),
+            dep: dep.to_owned(),
+            kind,
+            path: path.clone(),
+            mixed: false,
+        };
+        if seen.insert(hit.edge()) {
+            hits.push(hit);
         }
     }
     hits
