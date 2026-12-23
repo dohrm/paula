@@ -270,6 +270,19 @@ fn fails_on_a_crate_only_a_mix_with_a_wire_feature_brings_in() {
     let bson = manifest("bson", "0.1.0", "lib = { path = \"../lib\" }\n");
     repo.write("ws/vendor/bson/Cargo.toml", &bson);
     repo.write("ws/vendor/bson/src/lib.rs", "");
+    let utoipa = manifest(
+        "utoipa",
+        "0.1.0",
+        "serde_json = { path = \"../serde_json\" }\nhelper = { path = \"../helper\" }\n",
+    );
+    repo.write("ws/vendor/utoipa/Cargo.toml", &utoipa);
+    let helper = manifest(
+        "helper",
+        "0.1.0",
+        "serde_json = { path = \"../serde_json\" }\n",
+    );
+    repo.write("ws/vendor/helper/Cargo.toml", &helper);
+    repo.write("ws/vendor/helper/src/lib.rs", "");
     // Each default build compiles the crate; the first case once passed.
     for (deps, features, path) in [
         (
@@ -302,6 +315,12 @@ fn fails_on_a_crate_only_a_mix_with_a_wire_feature_brings_in() {
             "openapi = [\"dep:bson\"]\nfull = [\"openapi\", \"lib/db\"]",
             "domain reaches sqlx, an infrastructure crate: domain → lib → sqlx",
         ),
+        // utoipa already reaches serde_json through helper; the domain now does itself.
+        (
+            format!("{UTOIPA}helper = {{ path = \"../vendor/helper\", optional = true }}\n"),
+            "openapi = [\"dep:utoipa\"]\nfull = [\"openapi\", \"dep:helper\"]",
+            "domain reaches serde_json, an infrastructure crate: domain → helper → serde_json",
+        ),
     ] {
         repo.domain_deps(
             &deps,
@@ -311,6 +330,14 @@ fn fails_on_a_crate_only_a_mix_with_a_wire_feature_brings_in() {
         assert_eq!(code, Some(1), "{features}\n{err}");
         assert_contains(&err, path);
         assert_contains(&err, MIXED);
+        // GitHub's Rust action forces color.
+        let colored = Command::new(env!("CARGO_BIN_EXE_paula"))
+            .args(["arch", "rust", "--root"])
+            .arg(&repo.dir)
+            .env("CARGO_TERM_COLOR", "always")
+            .output()
+            .unwrap();
+        assert_eq!(colored.status.code(), Some(1), "colored: {features}");
     }
 }
 
@@ -322,6 +349,16 @@ fn passes_a_mixed_feature_that_reaches_nothing_forbidden() {
                [features]\ndb = [\"dep:sqlx\"]\nextra = []\n";
     repo.write("ws/vendor/lib/Cargo.toml", lib);
     let dev = "\n[dev-dependencies]\nlib = { path = \"../vendor/lib\" }\n";
+    // Resolver 2 builds lib twice: with `db` for bson's build script, without for us.
+    repo.write(
+        "ws/vendor/bson/Cargo.toml",
+        "[package]\nname = \"bson\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [build-dependencies]\nlib = { path = \"../lib\", features = [\"db\"] }\n",
+    );
+    repo.write("ws/vendor/bson/src/lib.rs", "");
+    repo.write("ws/vendor/bson/build.rs", "fn main() {}\n");
+    let twice = "bson = { path = \"../vendor/bson\", optional = true }\n\
+                 lib = { path = \"../vendor/lib\" }\n";
     let declared = "lib = { path = \"../vendor/lib\", features = [\"extra\"] }\n";
     for (deps, tail, features) in [
         (LIB, "", "full = [\"openapi\", \"dep:lib\"]"),
@@ -330,12 +367,16 @@ fn passes_a_mixed_feature_that_reaches_nothing_forbidden() {
             "",
             "store = [\"lib/extra\"]\nfull = [\"openapi\", \"lib?/extra\"]",
         ),
+        (twice, "", "full = [\"openapi\"]"),
         (declared, "", "full = [\"openapi\", \"lib/extra\"]"),
         ("", dev, "full = [\"openapi\", \"lib/db\"]"),
     ] {
         repo.domain_deps(
             &format!("{UTOIPA}{deps}"),
-            &format!("{tail}\n[features]\nopenapi = [\"dep:utoipa\"]\n{features}\n"),
+            &format!(
+                "{tail}\n[features]\nopenapi = [\"dep:utoipa\"{}]\n{features}\n",
+                if deps == twice { ", \"dep:bson\"" } else { "" }
+            ),
         );
         let (code, _, err) = repo.run();
         assert_eq!(code, Some(0), "{features}\n{err}");

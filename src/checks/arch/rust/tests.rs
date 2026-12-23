@@ -11,14 +11,18 @@ fn names(list: &[&str]) -> Vec<String> {
 #[test]
 fn tree_line_gives_depth_and_package_identity() {
     assert_eq!(
-        parse_tree_line("2serde_json v1.0.1 (*)"),
-        Some((2, "serde_json v1.0.1"))
+        parse_tree_line("2serde_json v1.0.1|std (*)"),
+        Some((2, "serde_json v1.0.1|std"))
     );
     assert_eq!(
         parse_tree_line("0domain v0.1.0 (/ws/domain)"),
         Some((0, "domain v0.1.0 (/ws/domain)"))
     );
-    assert_eq!(package_name("domain v0.1.0 (/ws/domain)"), "domain");
+    assert_eq!(package_name("domain v0.1.0 (/ws/domain)|x"), "domain");
+    assert_eq!(
+        package("domain v0.1.0 (/ws/domain)|x"),
+        "domain v0.1.0 (/ws/domain)"
+    );
     assert_eq!(parse_tree_line("[build-dependencies]"), None);
     assert_eq!(parse_tree_line("1[build-dependencies]"), None);
     assert_eq!(parse_tree_line(""), None);
@@ -78,31 +82,46 @@ cycle2 = ["cycle"]
     assert_eq!(on, names(&["cycle", "cycle2", "other"]));
 }
 
-fn paths(tree: &str) -> Vec<String> {
-    let members = BTreeMap::from([
-        ("domain".to_owned(), PathBuf::new()),
-        ("adapter".to_owned(), PathBuf::new()),
-    ]);
-    let forbidden = BTreeSet::from(["bson", "sqlx", "hyper"]);
-    walk("domain", tree, &members, &names(&["domain"]), &forbidden)
-        .iter()
-        .map(|h| h.path.join(" "))
-        .collect()
+fn paths(tree: &str, known: Option<&str>) -> Vec<String> {
+    let known = known.map(|t| Graph::parse(t).edges());
+    walk(&Graph::parse(tree), known.as_ref(), |dep| match dep {
+        "bson" | "sqlx" | "hyper" => Some(Kind::Infrastructure),
+        "adapter" => Some(Kind::Adapter),
+        _ => None,
+    })
+    .iter()
+    .map(|h| h.path.join(" "))
+    .collect()
 }
 
 #[test]
 fn walk_gives_every_forbidden_edge_and_nothing_below_one() {
-    let tree = "0domain v0.1.0\n1orm v0.1.0\n2sqlx v0.1.0\n3hyper v1.0.0\n1sqlx v0.1.0 (*)\n1adapter v0.1.0\n1clean v0.1.0\n";
+    let tree = "0domain v0.1.0|\n1orm v0.1.0|\n2sqlx v0.1.0|\n3hyper v1.0.0|\n1sqlx v0.1.0| (*)\n1adapter v0.1.0|\n1clean v0.1.0|\n";
     assert_eq!(
-        paths(tree),
+        paths(tree, None),
         ["domain sqlx", "domain adapter", "domain orm sqlx"]
     );
 }
 
 #[test]
 fn walk_follows_a_subtree_cargo_printed_under_a_forbidden_crate() {
-    let tree = "0domain v0.1.0\n1bson v0.1.0\n2lib v0.1.0\n3sqlx v0.1.0\n1lib v0.1.0 (*)\n";
-    assert_eq!(paths(tree), ["domain bson", "domain lib sqlx"]);
+    let tree =
+        "0domain v0.1.0|\n1bson v0.1.0|\n2lib v0.1.0|db\n3sqlx v0.1.0|\n1lib v0.1.0|db (*)\n";
+    assert_eq!(paths(tree, None), ["domain bson", "domain lib sqlx"]);
+}
+
+#[test]
+fn walk_keeps_one_version_built_twice_with_different_features_apart() {
+    let tree = "0domain v0.1.0|\n1bson v0.1.0|\n2lib v0.1.0|db\n3sqlx v0.1.0|\n1lib v0.1.0|\n";
+    assert_eq!(paths(tree, None), ["domain bson"]);
+}
+
+#[test]
+fn walk_counts_only_a_path_with_an_unknown_edge() {
+    let wire = "0domain v0.1.0|\n1utoipa v0.1.0|\n2helper v0.1.0|\n3sqlx v0.1.0|\n";
+    let all = format!("{wire}1helper v0.1.0| (*)\n");
+    assert!(paths(wire, Some(wire)).is_empty());
+    assert_eq!(paths(&all, Some(wire)), ["domain helper sqlx"]);
 }
 
 #[test]
