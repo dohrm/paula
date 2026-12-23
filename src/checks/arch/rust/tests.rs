@@ -122,6 +122,10 @@ fn walk_counts_only_a_path_no_known_graph_has_whole() {
     let all = format!("{wire}1helper v0.1.0| (*)\n");
     assert!(paths(wire, &[wire]).is_empty());
     assert_eq!(paths(&all, &[wire]), ["domain helper sqlx"]);
+    // A crate the wire feature allows still gains nothing forbidden.
+    let wire = "0domain v0.1.0|\n1bson v0.1.0|\n";
+    let all = "0domain v0.1.0|\n1bson v0.1.0|db\n2sqlx v0.1.0|\n";
+    assert_eq!(paths(all, &[wire]), ["domain bson sqlx"]);
     // Each edge is known, the path is not: `lib` had no `db` where the domain names it.
     let checked = "0domain v0.1.0|\n1lib v0.1.0|\n";
     let wire = "0domain v0.1.0|\n1tool v0.1.0|\n2lib v0.1.0|db\n3sqlx v0.1.0|\n1lib v0.1.0|\n";
