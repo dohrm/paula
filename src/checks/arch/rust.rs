@@ -487,7 +487,8 @@ fn parse_member(line: &str) -> Option<(String, PathBuf)> {
 type Features = BTreeMap<String, Vec<String>>;
 
 /// The manifest's `[features]`, plus the implicit feature cargo creates for each
-/// optional dependency no feature names as `dep:<name>`.
+/// optional dependency no feature names as `dep:<name>`. A feature forwarded to a
+/// dev-dependency is left out: it reaches no walked edge.
 fn declared_features(manifest: &Path) -> Result<Features, ArchError> {
     let text = fs::read_to_string(manifest).map_err(|source| ArchError::ReadManifest {
         path: manifest.to_path_buf(),
@@ -518,6 +519,14 @@ fn features_of(manifest: &toml::Table) -> Features {
                 sections.push(deps);
             }
         }
+    }
+    for entries in features.values_mut() {
+        entries.retain(|e| {
+            e.split_once('/').is_none_or(|(dep, _)| {
+                let dep = dep.strip_suffix('?').unwrap_or(dep);
+                sections.iter().any(|deps| deps.contains_key(dep))
+            })
+        });
     }
     for deps in sections {
         for (name, spec) in deps {
@@ -558,22 +567,23 @@ fn enabled_features(table: &Features, wire: &[String]) -> Vec<String> {
 }
 
 /// The first feature that is off for including a wire one, yet names a dependency
-/// (`dep:x`, `x/feat`) that neither an enabled feature nor a wire one names.
+/// (`dep:x`, `x/feat`) that neither an enabled feature nor a wire one names. `x/feat`
+/// turns x on, so it covers `dep:x`; the weak `x?/feat` does not.
 fn mixed_feature(table: &Features, wire: &[String]) -> Option<(String, Vec<String>)> {
     let on = enabled_features(table, wire);
-    let covered: BTreeSet<&String> = on
-        .iter()
-        .chain(wire)
-        .filter_map(|f| table.get(f))
-        .flatten()
-        .collect();
+    let named = || on.iter().chain(wire).filter_map(|f| table.get(f)).flatten();
+    let activated = named()
+        .filter_map(|e| e.split_once('/'))
+        .filter(|(dep, _)| !dep.ends_with('?'))
+        .map(|(dep, _)| format!("dep:{dep}"));
+    let covered: BTreeSet<String> = named().cloned().chain(activated).collect();
     table
         .iter()
         .filter(|(f, _)| !on.contains(f) && !wire.contains(f))
         .find_map(|(f, entries)| {
             let hidden: Vec<String> = entries
                 .iter()
-                .filter(|e| e.contains([':', '/']) && !covered.contains(e))
+                .filter(|e| e.contains([':', '/']) && !covered.contains(*e))
                 .cloned()
                 .collect();
             (!hidden.is_empty()).then(|| (f.clone(), hidden))
