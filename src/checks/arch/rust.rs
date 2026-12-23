@@ -7,7 +7,7 @@
 //! optional dependency counts, while a derive that plugs on the data model
 //! (`utoipa::ToSchema`) may stay behind its wire feature. What a wire feature only
 //! brings in together with another one is still a violation: cargo resolves that too,
-//! see [`hidden_hits`]. `{p}` names PACKAGES, so
+//! see [`Member::hidden_hits`]. `{p}` names PACKAGES, so
 //! `db = { package = "sqlx" }` is still sqlx. The walk is transitive over normal and
 //! build edges on every target; dev-dependencies are out, so a core test may drive an
 //! adapter.
@@ -109,8 +109,6 @@ pub struct Hit {
     pub dep: String,
     pub kind: Kind,
     pub path: Vec<String>,
-    /// The package that names the crate and the crate, each with version and source.
-    pub edge: (String, String),
     /// Reached only when a wire feature and another one are on together.
     pub mixed: bool,
 }
@@ -326,50 +324,59 @@ struct Member<'a> {
 
 impl Member<'_> {
     fn hits(&self, wire: &[String]) -> Result<Vec<Hit>, ArchError> {
-        let checked = self.edges(&enabled_features(self.features, wire))?;
+        let text = self.tree(&enabled_features(self.features, wire))?;
+        let checked = Graph::parse(&text);
+        let hits = self.walk(&checked, None);
         let wire: Vec<String> = wire
             .iter()
             .filter(|f| self.features.contains_key(*f))
             .cloned()
             .collect();
-        let hidden = if wire.is_empty() {
-            Vec::new()
-        } else {
-            let all: Vec<String> = self.features.keys().cloned().collect();
-            hidden_hits(self.edges(&all)?, &checked, &self.edges(&wire)?)
-        };
-        Ok(once_per_crate(checked.into_iter().chain(hidden)))
+        if wire.is_empty() {
+            return Ok(once_per_crate(hits));
+        }
+        let hidden = self.hidden_hits(&checked, &wire)?;
+        Ok(once_per_crate(hits.into_iter().chain(hidden)))
     }
 
-    /// Every forbidden edge of the package's tree with exactly `features` on.
-    fn edges(&self, features: &[String]) -> Result<Vec<Hit>, ArchError> {
+    /// What only a mix of features brings in. A feature that includes a wire one
+    /// (`full = ["openapi", "dep:sqlx"]`) is off with it, so the checked tree misses what
+    /// it adds, and so do the wire features alone. With everything on it shows: a path
+    /// that takes an edge neither of them has.
+    fn hidden_hits(&self, checked: &Graph, wire: &[String]) -> Result<Vec<Hit>, ArchError> {
+        let text = self.tree(wire)?;
+        let mut known = checked.edges();
+        known.extend(Graph::parse(&text).edges());
+        let all: Vec<String> = self.features.keys().cloned().collect();
+        Ok(self.walk(&Graph::parse(&self.tree(&all)?), Some(&known)))
+    }
+
+    /// The package's dependency tree with exactly `features` on.
+    fn tree(&self, features: &[String]) -> Result<String, ArchError> {
         let tree = cargo(self.dir, &tree_args(self.name, features))?;
         rooted_at(self.dir, self.name, &tree)?;
-        Ok(walk(
-            self.name,
-            &tree,
-            self.members,
-            self.core,
-            self.forbidden,
-        ))
+        Ok(tree)
     }
-}
 
-/// The edges only a mix of features brings in. A feature that includes a wire one
-/// (`full = ["openapi", "dep:sqlx"]`) is off with it, so the first tree misses what it
-/// adds; the wire features alone miss it as well. With everything on, it shows.
-fn hidden_hits(all: Vec<Hit>, checked: &[Hit], wire: &[Hit]) -> Vec<Hit> {
-    let known: BTreeSet<&(String, String)> = checked.iter().chain(wire).map(|h| &h.edge).collect();
-    all.into_iter()
-        .filter(|h| !known.contains(&h.edge))
-        .map(|h| Hit { mixed: true, ..h })
-        .collect()
+    fn walk(&self, graph: &Graph, known: Option<&BTreeSet<Edge>>) -> Vec<Hit> {
+        walk(graph, known, |dep| {
+            if self.forbidden.contains(dep) {
+                Some(Kind::Infrastructure)
+            } else if self.members.contains_key(dep) && !self.core.iter().any(|c| c == dep) {
+                Some(Kind::Adapter)
+            } else {
+                None
+            }
+        })
+    }
 }
 
 /// Each crate is reported once per core package, by the first path that reaches it.
-fn once_per_crate(hits: impl Iterator<Item = Hit>) -> Vec<Hit> {
+fn once_per_crate(hits: impl IntoIterator<Item = Hit>) -> Vec<Hit> {
     let mut seen = BTreeSet::new();
-    hits.filter(|h| seen.insert(h.dep.clone())).collect()
+    hits.into_iter()
+        .filter(|h| seen.insert(h.dep.clone()))
+        .collect()
 }
 
 /// Where cargo runs: the module path under the root, the root itself for `.`, so a
@@ -461,7 +468,10 @@ fn tree_args(name: &str, features: &[String]) -> Vec<String> {
         "--prefix",
         "depth",
         "--format",
-        "{p}",
+        "{p}|{f}",
+        // A CI that forces color would wrap the `(*)` mark in escapes.
+        "--color",
+        "never",
     ]
     .iter()
     .map(|s| (*s).to_owned())
@@ -507,11 +517,20 @@ fn rooted_at(dir: &Path, member: &str, tree: &str) -> Result<(), ArchError> {
 
 /// Workspace members by package name, to their manifest path.
 fn members(dir: &Path) -> Result<BTreeMap<String, PathBuf>, ArchError> {
-    let args = ["tree", "--workspace", "--depth", "0", "--prefix", "none"]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .chain(["--format".to_owned(), "{p}".to_owned()])
-        .collect::<Vec<_>>();
+    let args = [
+        "tree",
+        "--workspace",
+        "--depth",
+        "0",
+        "--prefix",
+        "none",
+        "--color",
+        "never",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .chain(["--format".to_owned(), "{p}".to_owned()])
+    .collect::<Vec<_>>();
     let text = cargo(dir, &args)?;
     Ok(text.lines().filter_map(parse_member).collect())
 }
@@ -621,85 +640,112 @@ fn reaches_wire<'a>(
     })
 }
 
-/// The forbidden edges of `cargo tree --prefix depth --format {p}` output, each with a
-/// shortest path to it. Nothing below a hit is followed.
+/// A package and one it names, each with version and source.
+type Edge = (String, String);
+
+/// `cargo tree --prefix depth --format "{p}|{f}"` output. A node is a package with its
+/// features: resolver 2 can build one version twice, with a different subtree each time.
+/// Cargo prints a shared subtree once and marks the other places `(*)`, so the lines
+/// alone would lose what hangs below them.
+struct Graph<'t> {
+    root: Option<&'t str>,
+    children: BTreeMap<&'t str, Vec<&'t str>>,
+}
+
+impl<'t> Graph<'t> {
+    fn parse(tree: &'t str) -> Self {
+        let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut path: Vec<&str> = Vec::new();
+        for (depth, node) in tree.lines().filter_map(parse_tree_line) {
+            path.truncate(depth);
+            if let Some(parent) = path.last() {
+                let siblings = children.entry(parent).or_default();
+                if !siblings.contains(&node) {
+                    siblings.push(node);
+                }
+            }
+            path.push(node);
+        }
+        Self {
+            root: path.first().copied(),
+            children,
+        }
+    }
+
+    /// Features left out: they differ between two trees of the same package.
+    fn edges(&self) -> BTreeSet<Edge> {
+        self.children
+            .iter()
+            .flat_map(|(parent, nodes)| nodes.iter().map(|node| edge(parent, node)))
+            .collect()
+    }
+}
+
+fn edge(parent: &str, node: &str) -> Edge {
+    (package(parent).to_owned(), package(node).to_owned())
+}
+
+/// Each forbidden package the root reaches, by a shortest path. Nothing below one is
+/// followed. With `known`, only a path that takes an edge outside it counts.
 fn walk(
-    core_name: &str,
-    tree: &str,
-    members: &BTreeMap<String, PathBuf>,
-    core: &[String],
-    forbidden: &BTreeSet<&str>,
+    graph: &Graph,
+    known: Option<&BTreeSet<Edge>>,
+    kind_of: impl Fn(&str) -> Option<Kind>,
 ) -> Vec<Hit> {
-    let graph = graph(tree);
     let mut hits = Vec::new();
     let mut seen = BTreeSet::new();
-    let mut queue = VecDeque::new();
-    if let Some((_, root)) = tree.lines().next().and_then(parse_tree_line) {
-        queue.push_back(vec![root]);
-    }
-    while let Some(path) = queue.pop_front() {
-        let Some(parent) = path.last().copied() else {
-            continue;
-        };
-        for child in graph.get(parent).into_iter().flatten().copied() {
-            let dep = package_name(child);
+    let mut queue: VecDeque<(Vec<&str>, bool)> = VecDeque::new();
+    queue.extend(graph.root.map(|root| (vec![root], known.is_none())));
+    while let Some((path, counts)) = queue.pop_front() {
+        let parent = path.last().copied().unwrap_or_default();
+        for node in graph.children.get(parent).into_iter().flatten().copied() {
+            let counts = counts || known.is_some_and(|k| !k.contains(&edge(parent, node)));
             let mut path = path.clone();
-            path.push(child);
-            let kind = if forbidden.contains(dep) {
-                Kind::Infrastructure
-            } else if members.contains_key(dep) && !core.iter().any(|c| c == dep) {
-                Kind::Adapter
-            } else {
-                if seen.insert(child) {
-                    queue.push_back(path);
+            path.push(node);
+            match kind_of(package_name(node)) {
+                Some(kind) if counts => hits.push(hit(&path, kind, known.is_some())),
+                Some(_) => {}
+                None => {
+                    if seen.insert((node, counts)) {
+                        queue.push_back((path, counts));
+                    }
                 }
-                continue;
-            };
-            hits.push(Hit {
-                core: core_name.to_owned(),
-                dep: dep.to_owned(),
-                kind,
-                path: path.iter().map(|p| package_name(p).to_owned()).collect(),
-                edge: (parent.to_owned(), child.to_owned()),
-                mixed: false,
-            });
+            }
         }
     }
     hits
 }
 
-/// Each package to those it names. Cargo prints a shared subtree once and marks the
-/// other places `(*)`, so the lines alone would lose what hangs below them.
-fn graph(tree: &str) -> BTreeMap<&str, Vec<&str>> {
-    let mut graph: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    let mut path: Vec<&str> = Vec::new();
-    for (depth, package) in tree.lines().filter_map(parse_tree_line) {
-        path.truncate(depth);
-        if let Some(parent) = path.last() {
-            let children = graph.entry(parent).or_default();
-            if !children.contains(&package) {
-                children.push(package);
-            }
-        }
-        path.push(package);
+fn hit(path: &[&str], kind: Kind, mixed: bool) -> Hit {
+    let path: Vec<String> = path.iter().map(|p| package_name(p).to_owned()).collect();
+    Hit {
+        core: path.first().cloned().unwrap_or_default(),
+        dep: path.last().cloned().unwrap_or_default(),
+        kind,
+        path,
+        mixed,
     }
-    graph
 }
 
-/// `<depth><name> v<version> (<source>) (*)` → (depth, `<name> v<version> (<source>)`):
-/// the whole identity, since a graph can hold two versions of one crate.
+/// `<depth><name> v<version> (<source>)|<features> (*)` → (depth, the rest without the
+/// mark).
 fn parse_tree_line(line: &str) -> Option<(usize, &str)> {
     let digits = line.find(|c: char| !c.is_ascii_digit())?;
     let depth = line.get(..digits)?.parse().ok()?;
-    let package = line.get(digits..)?.trim_end();
-    let package = package.strip_suffix(" (*)").unwrap_or(package);
-    let name = package_name(package);
-    (package.contains(" v") && !name.is_empty() && !name.contains(char::is_whitespace))
-        .then_some((depth, package))
+    let node = line.get(digits..)?.trim_end();
+    let node = node.strip_suffix(" (*)").unwrap_or(node);
+    let name = package_name(node);
+    (node.contains(" v") && !name.is_empty() && !name.contains(char::is_whitespace))
+        .then_some((depth, node))
 }
 
-fn package_name(package: &str) -> &str {
-    package.split_once(" v").map_or(package, |(name, _)| name)
+/// `<name> v<version> (<source>)`: a graph can hold two versions of one crate.
+fn package(node: &str) -> &str {
+    node.rsplit_once('|').map_or(node, |(package, _)| package)
+}
+
+fn package_name(node: &str) -> &str {
+    node.split_once(" v").map_or(node, |(name, _)| name)
 }
 
 #[cfg(test)]
