@@ -71,7 +71,8 @@ required-sections = ["Outcome", "Flow", "Invariants", "Recovery", "Freedom", "Ev
 
 # Infrastructure the core never reaches. Each is a decision the adapter owns, and
 # swapping it must not recompile — or rewrite — the domain. `forbid.extend` in
-# paula.toml adds to this list; it never removes from it.
+# paula.toml adds to this list; it never removes from it. `side` marks the crates no
+# single package declares from both sides: a query then cannot sit in a handler.
 [[rust.forbidden]]
 crate = "serde_json"
 reason = "a wire format: serialization to JSON belongs to an adapter"
@@ -87,26 +88,32 @@ reason = "a wire format: serialization to XML belongs to an adapter"
 [[rust.forbidden]]
 crate = "mongodb"
 reason = "a database driver"
+side = "database"
 
 [[rust.forbidden]]
 crate = "sqlx"
 reason = "a database driver"
+side = "database"
 
 [[rust.forbidden]]
 crate = "diesel"
 reason = "a database driver"
+side = "database"
 
 [[rust.forbidden]]
 crate = "axum"
 reason = "a web framework"
+side = "web"
 
 [[rust.forbidden]]
 crate = "actix-web"
 reason = "a web framework"
+side = "web"
 
 [[rust.forbidden]]
 crate = "rocket"
 reason = "a web framework"
+side = "web"
 
 [[rust.forbidden]]
 crate = "reqwest"

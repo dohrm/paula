@@ -82,7 +82,8 @@ dirs, budgets, ADR statuses, forbidden crates — lives in
 feature on except `wire-features`, over normal and build edges (dev-dependencies are
 out), and fails when it reaches a forbidden crate (the built-in list in
 [`src/config/defaults.toml`](src/config/defaults.toml), each with its reason, plus
-`forbid.extend`) or a non-core workspace member. An `exception` tolerates one
+`forbid.extend`) or a non-core workspace member. It also fails when a package outside
+the core declares both a web framework and a database driver. An `exception` tolerates one
 `from` core package → `to` forbidden crate edge and is printed with its reason; an
 exception that matches nothing fails, so a hole never outlives its cause. No such
 module declared fails too: a green that checked nothing is a lie.

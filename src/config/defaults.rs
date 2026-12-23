@@ -87,6 +87,16 @@ pub struct Forbidden {
     #[serde(rename = "crate")]
     pub krate: String,
     pub reason: String,
+    /// Set on the crates one package never declares from both sides.
+    pub side: Option<Side>,
+}
+
+/// Which end of a request a crate sits at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Side {
+    Web,
+    Database,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]

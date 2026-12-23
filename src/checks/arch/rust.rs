@@ -22,9 +22,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::{self, ConfigError, Exception, Forbidden, Hexagonal, Lang, Module};
-use crate::report::{Report, exit};
+use crate::report::{Report, exit, see};
 use crate::support::paths::normalize;
 use crate::support::process;
+
+mod sides;
+
+use sides::Merged;
 
 /// The command name, first word of every line this check writes.
 pub const PREFIX: &str = "arch rust";
@@ -119,12 +123,20 @@ pub struct ModuleReport {
     pub core: Vec<String>,
     pub wire: Vec<String>,
     pub violations: Vec<Hit>,
+    /// Packages that declare both a web framework and a database driver.
+    pub merged: Vec<Merged>,
     /// Forbidden edges a declared exception tolerates, with its reason.
     pub tolerated: Vec<(Hit, String)>,
     /// Exceptions that matched no reached crate.
     pub stale: Vec<Exception>,
     /// Why each forbidden crate is forbidden, for the violation lines.
     pub reasons: BTreeMap<String, String>,
+}
+
+impl ModuleReport {
+    fn clean(&self) -> bool {
+        self.violations.is_empty() && self.stale.is_empty() && self.merged.is_empty()
+    }
 }
 
 /// `paula arch rust`: stdout carries verdicts and tolerated edges, stderr violations.
@@ -135,10 +147,7 @@ pub fn run(root: &Path) -> Report {
             for m in &modules {
                 render_module(m, &mut report.out, &mut report.err);
             }
-            let failed = modules
-                .iter()
-                .filter(|m| !m.violations.is_empty() || !m.stale.is_empty())
-                .count();
+            let failed = modules.iter().filter(|m| !m.clean()).count();
             if failed == 0 {
                 report.say(&format!("{PREFIX}: {} module(s) in order.", modules.len()));
             } else {
@@ -178,7 +187,10 @@ fn render_module(m: &ModuleReport, out: &mut String, err: &mut String) {
             config::FILE_NAME
         );
     }
-    if m.violations.is_empty() && m.stale.is_empty() {
+    for p in &m.merged {
+        render_merged(m, p, err);
+    }
+    if m.clean() {
         let off = if m.wire.is_empty() {
             String::new()
         } else {
@@ -190,6 +202,20 @@ fn render_module(m: &ModuleReport, out: &mut String, err: &mut String) {
             m.core.join(", ")
         );
     }
+}
+
+fn render_merged(m: &ModuleReport, p: &Merged, err: &mut String) {
+    let _ = writeln!(
+        err,
+        "{PREFIX}: {}: {} depends on both {} (web) and {} (database), so a query can sit in \
+         a request handler; move the queries to a package of their own, behind a port of \
+         the core — {}",
+        m.path.display(),
+        p.package,
+        p.web.join(", "),
+        p.database.join(", "),
+        see("hexagonal-boundaries")
+    );
 }
 
 /// The violation block: one line per forbidden crate or adapter reached, with why.
@@ -309,7 +335,9 @@ fn check_module(
         };
         hits.extend(member.hits(&hex.wire_features)?);
     }
-    Ok(sort_hits(module, hex, hits, reasons))
+    let mut report = sort_hits(module, hex, hits, reasons);
+    report.merged = sides::check(&members, &hex.core, builtin)?;
+    Ok(report)
 }
 
 /// One core package, and what its dependency trees are read against.
@@ -457,6 +485,7 @@ fn sort_hits(
         core: hex.core.clone(),
         wire: hex.wire_features.clone(),
         violations,
+        merged: Vec::new(),
         tolerated,
         stale,
         reasons,
