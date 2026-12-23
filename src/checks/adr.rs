@@ -254,6 +254,7 @@ fn no_records(
         format!("no {}/ directory", corpus.shown)
     };
     let clean = if dangling.is_empty() {
+        report.idle = Some(where_.clone());
         format!("{where_} — nothing to check")
     } else {
         where_

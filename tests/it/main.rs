@@ -1,6 +1,7 @@
 mod adr_check;
 mod adr_format;
 mod arch_rust;
+mod check_all;
 mod config_check;
 mod demo;
 mod docs_check;

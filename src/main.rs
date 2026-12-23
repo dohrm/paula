@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Parser;
-use paula::checks::{self, adr, arch, config, docs, prd};
+use paula::checks::{self, adr, all, arch, config, docs, prd};
 use paula::report::Report;
 
 mod cli;
@@ -22,6 +22,7 @@ fn main() -> ExitCode {
 
 fn dispatch(root: &Path, command: &Command) -> Report {
     match command {
+        Command::Check { strict } => all::run(root, *strict),
         Command::Config(c) => config::run(root, c),
         Command::Adr(c) => adr::run(root, c),
         Command::Arch(c) => arch::run(root, c),

@@ -7,6 +7,7 @@ use std::path::Path;
 use crate::report::{Report, exit};
 
 pub mod adr;
+pub mod all;
 pub mod arch;
 pub mod config;
 pub mod docs;

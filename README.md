@@ -67,6 +67,7 @@ dirs, budgets, ADR statuses, forbidden crates — lives in
 | Command | Status |
 |---|---|
 | `paula config check` | available |
+| `paula check [--strict]` | every check below the repository gives something to verify, ADR and PRD formats included, with one verdict |
 | `paula adr check [--strict] [--format]` | available, ported from claude-rules `adr-check.mjs` |
 | `paula adr schema`, `paula prd schema` | show the effective document contracts |
 | `paula adr template`, `paula prd template [index\|capability]` | export a Markdown skeleton |

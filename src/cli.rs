@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use paula::checks::{adr, arch, config, docs, prd};
+use paula::checks::{adr, all, arch, config, docs, prd};
 
 /// Deterministic architecture checks: ADRs, living docs, hexagonal boundaries.
 #[derive(Parser)]
@@ -19,6 +19,12 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Every check this repository gives something to verify, with one verdict.
+    Check {
+        /// Fail on the warnings too.
+        #[arg(long)]
+        strict: bool,
+    },
     /// The `paula.toml` declaration itself.
     #[command(subcommand)]
     Config(config::Command),
@@ -40,6 +46,7 @@ impl Command {
     /// The name every line of the command's verdict starts with.
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Check { .. } => all::NAME,
             Self::Config(c) => c.name(),
             Self::Adr(c) => c.name(),
             Self::Arch(c) => c.name(),

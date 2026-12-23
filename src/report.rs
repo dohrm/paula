@@ -30,6 +30,9 @@ pub struct Report {
     pub out: String,
     pub err: String,
     pub exit: u8,
+    /// Why the check had nothing to verify. Its exit stays clean, so a gate can be wired
+    /// early, but `paula check` does not count it as a pass.
+    pub idle: Option<String>,
 }
 
 impl Report {
