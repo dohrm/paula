@@ -79,7 +79,9 @@ cycle2 = ["cycle"]
 #[test]
 fn a_dependency_only_a_switched_off_feature_names_is_mixed() {
     let mixed = |features: &str| {
-        let table = features_of(&toml_table(&format!("[features]\n{features}")));
+        let table = features_of(&toml_table(&format!(
+            "[dependencies]\nlib = \"1\"\n[dev-dependencies]\nhelpers = \"1\"\n[features]\n{features}"
+        )));
         mixed_feature(&table, &names(&["openapi"]))
     };
     let hidden = |entry: &str| Some(("full".to_owned(), names(&[entry])));
@@ -94,12 +96,20 @@ fn a_dependency_only_a_switched_off_feature_names_is_mixed() {
         mixed(&format!("{wire}full = [\"openapi\", \"lib/db\"]")),
         hidden("lib/db")
     );
+    assert_eq!(
+        mixed(&format!(
+            "{wire}full = [\"openapi\", \"dep:lib\"]\nstore = [\"lib?/db\"]"
+        )),
+        hidden("dep:lib")
+    );
     // Named by a feature that is on, or by the wire feature itself: nothing is hidden.
     for full in [
         "full = [\"openapi\", \"store\"]\nstore = [\"dep:sqlx\"]",
         "full = [\"openapi\", \"dep:sqlx\"]\nstore = [\"dep:sqlx\"]",
         "full = [\"openapi\", \"dep:utoipa\"]",
         "full = [\"openapi\"]",
+        "full = [\"openapi\", \"dep:lib\"]\nstore = [\"lib/db\"]",
+        "full = [\"openapi\", \"helpers/db\"]",
     ] {
         assert_eq!(mixed(&format!("{wire}{full}")), None, "{full}");
     }
