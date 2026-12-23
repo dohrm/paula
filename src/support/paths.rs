@@ -1,6 +1,7 @@
-//! Path arithmetic on the text: link targets and corpus dirs may not exist, so the
-//! filesystem is never asked.
+//! Path arithmetic on the text: link targets and corpus dirs may not exist, so only
+//! [`is_dir`] asks the filesystem.
 
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 /// The directory holding `file`; empty for a bare name.
@@ -33,3 +34,20 @@ pub fn normalize(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests;
+
+/// Whether `path` is a directory. A path that cannot be looked up is an error: read as
+/// absent, it would let a check report clean on what it could not see.
+pub fn is_dir(path: &Path) -> io::Result<bool> {
+    match std::fs::metadata(path) {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}

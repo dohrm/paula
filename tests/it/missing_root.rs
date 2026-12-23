@@ -3,7 +3,8 @@
 
 use std::process::Command;
 
-const COMMANDS: [&[&str]; 5] = [
+const COMMANDS: [&[&str]; 6] = [
+    &["check"],
     &["config", "check"],
     &["adr", "check"],
     &["adr", "retired"],

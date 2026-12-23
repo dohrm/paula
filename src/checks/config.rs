@@ -35,10 +35,13 @@ fn check(root: &Path, name: &str) -> Report {
             config::FILE_NAME,
             c.modules.len()
         )),
-        Ok(None) => report.say(&format!(
-            "{name}: no {} — conventions apply.",
-            config::FILE_NAME
-        )),
+        Ok(None) => {
+            report.idle = Some(format!("no {}", config::FILE_NAME));
+            report.say(&format!(
+                "{name}: no {} — conventions apply.",
+                config::FILE_NAME
+            ));
+        }
         Err(e) => return Report::stopped(e.exit_code(), format!("{name}: {e}")),
     }
     report

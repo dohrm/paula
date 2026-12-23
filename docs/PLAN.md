@@ -1,6 +1,7 @@
 # Rules engine — implementation plan
 
-**Status** — In progress. The ADR and PRD contracts of the previous plan are delivered
+**Status** — In progress. Phase 1 is done: the old harness passes all three tasks, three
+times each (guildhall, branch `bench/first-slice`). The ADR and PRD contracts of the previous plan are delivered
 ([command reference](../README.md#commands)); its deferred JSON export moves to phase 2.
 
 **Goal** — A coding agent stops reading the rules a command can verify. It meets a rule

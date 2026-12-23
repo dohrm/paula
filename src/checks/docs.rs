@@ -21,7 +21,7 @@ use clap::Subcommand;
 use crate::config::{self, Budget, ConfigError, DocBudgets, DocDefaults, Docs, DocsDefaults};
 use crate::report::{Report, exit, see};
 use crate::support::markdown;
-use crate::support::paths::{normalize, parent};
+use crate::support::paths::{is_dir, normalize, parent};
 
 mod experience;
 
@@ -78,8 +78,15 @@ fn check(root: &Path, strict: bool) -> Result<Report, DocsError> {
     let root_dir = RootDir { root };
     // A repository with no docs is not a failing one: the gate can be wired before the
     // first document exists.
-    if !root_dir.is_dir(&docs.dir) {
-        let mut report = Report::default();
+    let exists = is_dir(&root.join(&docs.dir)).map_err(|source| DocsError::Read {
+        path: docs.dir.clone(),
+        source,
+    })?;
+    if !exists {
+        let mut report = Report {
+            idle: Some(format!("no {}/", docs.dir.display())),
+            ..Report::default()
+        };
         report.say(&format!(
             "{NAME}: no {}/ directory — nothing to check.",
             docs.dir.display()
@@ -93,8 +100,12 @@ fn check(root: &Path, strict: bool) -> Result<Report, DocsError> {
         check_living(&root_dir, &dir, &doc, &mut found)?;
     }
     experience::check(&root_dir, &dir, &builtin.experience, &mut found.problems)?;
-    check_continued(&root_dir, &dir, &mut found.warnings)?;
-    Ok(render(&docs, &found, strict, NAME))
+    let read = check_continued(&root_dir, &dir, &mut found.warnings)?;
+    let mut report = render(&docs, &found, strict, NAME);
+    if read == 0 && report.exit == exit::CLEAN {
+        report.idle = Some(format!("no document in {}/", docs.dir.display()));
+    }
+    Ok(report)
 }
 
 /// File access relative to the repository root; displayed paths stay relative.
@@ -467,21 +478,24 @@ fn check_single(
 }
 
 /// The documented symptom of growth-by-inflation, anywhere under the docs directory.
+/// Warns on `(continued)` headings and counts the documents it read.
 fn check_continued(
     root_dir: &RootDir<'_>,
     dir: &Path,
     warnings: &mut Vec<Warning>,
-) -> Result<(), DocsError> {
+) -> Result<usize, DocsError> {
+    let mut read = 0;
     for (name, _) in root_dir.entries(dir)? {
         let path = dir.join(&name);
         if root_dir.is_dir(&path) {
             if name == "adr" {
                 tracing::debug!(dir = %path.display(), "skipped: left to adr check");
             } else {
-                check_continued(root_dir, &path, warnings)?;
+                read += check_continued(root_dir, &path, warnings)?;
             }
         } else if name.ends_with(".md") {
             tracing::trace!(file = %path.display(), "read for continued headings");
+            read += 1;
             for heading in markdown::continued_headings(&root_dir.read(&path)?) {
                 warnings.push(Warning {
                     kind: Kind::Continued,
@@ -491,7 +505,7 @@ fn check_continued(
             }
         }
     }
-    Ok(())
+    Ok(read)
 }
 
 /// The unit files of a directory: `*.md` except a README, in name order.
@@ -594,6 +608,7 @@ fn failed(stderr: String) -> Report {
         out: String::new(),
         err: stderr,
         exit: exit::VIOLATION,
+        idle: None,
     }
 }
 

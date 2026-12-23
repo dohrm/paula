@@ -43,13 +43,13 @@ impl Corpus {
 
     /// The records' file names, sorted: every `.md` but a README.
     pub(super) fn records(&self) -> Result<Vec<String>, AdrError> {
-        if !self.path.is_dir() {
-            return Ok(Vec::new());
-        }
         let read_dir = |source| AdrError::ReadDir {
             path: self.path.clone(),
             source,
         };
+        if !paths::is_dir(&self.path).map_err(read_dir)? {
+            return Ok(Vec::new());
+        }
         let mut names = Vec::new();
         for entry in fs::read_dir(&self.path).map_err(read_dir)? {
             let entry = entry.map_err(read_dir)?;
