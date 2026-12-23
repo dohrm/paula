@@ -1,6 +1,6 @@
 # ADR-0004: Paula is the only rules engine
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-23
 
 ## Context
