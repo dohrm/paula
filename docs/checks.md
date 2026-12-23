@@ -118,3 +118,8 @@ not: with `full = ["openapi", "dep:sqlx"]`, a default build compiles sqlx althou
 neither the core nor `openapi` alone does. The check resolves the package without
 its wire features, with them alone, then with everything on, and fails on what
 only the last one reaches.
+
+Known limit ([#4](https://github.com/dohrm/paula/issues/4)): under Cargo's resolver 2,
+when a mix of features changes a package used both by the core and by a build script,
+the check can miss a crate added to the build script only, or report a path that does
+not exist.
