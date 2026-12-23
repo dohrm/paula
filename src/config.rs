@@ -10,7 +10,7 @@ mod schema;
 
 pub use defaults::{
     AdrDefaults, Defaults, DefaultsError, DocDefaults, DocsDefaults, ExperienceDefaults, Forbidden,
-    NeverScanned, ProductDefaults, RustDefaults,
+    NeverScanned, ProductDefaults, RustDefaults, Side,
 };
 pub use load::{ConfigError, FILE_NAME, VERSION, builtin, load, parse};
 pub use schema::*;

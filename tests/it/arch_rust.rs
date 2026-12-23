@@ -35,7 +35,8 @@ domain = { path = "../domain" }
 
 /// `sqlx` and `serde_json` stand in for the real crates, `orm` is a wrapper that pulls
 /// sqlx in, `lib` has sqlx behind its `db` feature, `utoipa` pulls serde_json in.
-const VENDOR: [(&str, &str); 5] = [
+const VENDOR: [(&str, &str); 6] = [
+    ("axum", ""),
     ("sqlx", ""),
     ("serde_json", ""),
     ("orm", "sqlx = { path = \"../sqlx\" }\n"),
@@ -189,6 +190,69 @@ fn fails_when_core_depends_on_an_adapter_member() {
     let (code, _, err) = repo.run();
     assert_eq!(code, Some(1), "{err}");
     assert_contains(&err, "domain reaches adapter, a non-core workspace member");
+}
+
+/// The adapter with `deps` under its `[dependencies]`, then `tail`.
+fn adapter_with(name: &str, deps: &str, tail: &str) -> Repo {
+    let repo = Repo::new(name, CORE);
+    repo.write(
+        "ws/adapter/Cargo.toml",
+        &format!("{ADAPTER_TOML}{deps}{tail}"),
+    );
+    repo
+}
+
+const AXUM: &str = "axum = { path = \"../vendor/axum\" }\n";
+const SQLX: &str = "sqlx = { path = \"../vendor/sqlx\" }\n";
+
+#[test]
+fn fails_when_one_package_declares_a_web_framework_and_a_database_driver() {
+    let optional = "db = { package = \"sqlx\", path = \"../vendor/sqlx\", optional = true }\n";
+    for (name, driver) in [("both", SQLX), ("both-optional", optional)] {
+        let repo = adapter_with(name, &format!("{AXUM}{driver}"), "");
+        let (code, out, err) = repo.run();
+        assert_eq!(code, Some(1), "{name}: {err}");
+        assert_contains(
+            &err,
+            "ws: adapter depends on both axum (web) and sqlx (database)",
+        );
+        assert_contains(&err, "docs/checks.md");
+        assert!(!out.contains("no infrastructure crate"), "{name}: {out}");
+    }
+}
+
+#[test]
+fn a_dependency_with_the_name_of_a_member_does_not_hide_the_member() {
+    let old = "old = { package = \"adapter\", path = \"../vendor/adapter\" }\n";
+    let vendored = "[package]\nname = \"adapter\"\nversion = \"2.0.0\"\nedition = \"2021\"\n";
+    for (name, deps, exit) in [
+        ("homonym", format!("{AXUM}{old}"), 0),
+        ("homonym-both", format!("{AXUM}{SQLX}{old}"), 1),
+    ] {
+        let repo = adapter_with(name, &deps, "");
+        repo.write("ws/vendor/adapter/Cargo.toml", vendored);
+        repo.write("ws/vendor/adapter/src/lib.rs", "");
+        let (code, _, err) = repo.run();
+        assert_eq!(code, Some(exit), "{name}: {err}");
+    }
+}
+
+#[test]
+fn passes_a_package_that_declares_one_side() {
+    let dev = format!("\n[dev-dependencies]\n{SQLX}");
+    let build = format!("\n[build-dependencies]\n{SQLX}");
+    let through = "orm = { path = \"../vendor/orm\" }\n";
+    for (name, deps, tail) in [
+        ("web", AXUM.to_owned(), ""),
+        ("database", SQLX.to_owned(), ""),
+        ("web-dev-driver", AXUM.to_owned(), dev.as_str()),
+        ("web-build-driver", AXUM.to_owned(), build.as_str()),
+        // A composition root reaches the driver through the adapter it wires.
+        ("root", format!("{AXUM}{through}"), ""),
+    ] {
+        let (code, _, err) = adapter_with(name, &deps, tail).run();
+        assert_eq!(code, Some(0), "{name}: {err}");
+    }
 }
 
 #[test]

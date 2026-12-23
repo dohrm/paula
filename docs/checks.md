@@ -105,8 +105,9 @@ or carries a description that belongs to another document.
 ## Hexagonal boundaries
 
 `paula arch rust` fails when a declared core package reaches a forbidden
-infrastructure crate or a non-core workspace member, and when an exception
-matches nothing.
+infrastructure crate or a non-core workspace member, when an exception matches
+nothing, and when one package outside the core declares both a web framework and a
+database driver.
 
 Dependencies point inward, so the domain survives a change of database,
 framework or transport. Each core package is resolved alone, so a feature an
@@ -118,6 +119,13 @@ not: with `full = ["openapi", "dep:sqlx"]`, a default build compiles sqlx althou
 neither the core nor `openapi` alone does. The check resolves the package without
 its wire features, with them alone, then with everything on, and fails on what
 only the last one reaches.
+
+A package that has both can write its SQL inside a request handler while the core
+stays clean. Once split, the query has to cross a port of the core. Only what the
+package's own code can call counts: its direct dependencies, optional ones included,
+but neither build nor dev ones. The package that wires the adapters reaches both sides
+through them, so it passes. This rule has no exception, and it does not judge the
+shape of the port.
 
 Known limit ([#4](https://github.com/dohrm/paula/issues/4)): under Cargo's resolver 2,
 when a mix of features changes a package used both by the core and by a build script,
