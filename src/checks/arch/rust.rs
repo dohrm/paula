@@ -15,7 +15,7 @@
 //! `cargo tree` text is read rather than `cargo metadata` JSON: a JSON parser is
 //! `serde_json`, which paula forbids in its own core.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
@@ -109,16 +109,10 @@ pub struct Hit {
     pub dep: String,
     pub kind: Kind,
     pub path: Vec<String>,
+    /// The package that names the crate and the crate, each with version and source.
+    pub edge: (String, String),
     /// Reached only when a wire feature and another one are on together.
     pub mixed: bool,
-}
-
-impl Hit {
-    /// The forbidden crate and the package that names it.
-    fn edge(&self) -> (Option<String>, String) {
-        let parent = self.path.iter().rev().nth(1).cloned();
-        (parent, self.dep.clone())
-    }
 }
 
 #[derive(Debug)]
@@ -365,9 +359,9 @@ impl Member<'_> {
 /// (`full = ["openapi", "dep:sqlx"]`) is off with it, so the first tree misses what it
 /// adds; the wire features alone miss it as well. With everything on, it shows.
 fn hidden_hits(all: Vec<Hit>, checked: &[Hit], wire: &[Hit]) -> Vec<Hit> {
-    let known: BTreeSet<_> = checked.iter().chain(wire).map(Hit::edge).collect();
+    let known: BTreeSet<&(String, String)> = checked.iter().chain(wire).map(|h| &h.edge).collect();
     all.into_iter()
-        .filter(|h| !known.contains(&h.edge()))
+        .filter(|h| !known.contains(&h.edge))
         .map(|h| Hit { mixed: true, ..h })
         .collect()
 }
@@ -496,7 +490,11 @@ fn cargo(dir: &Path, args: &[String]) -> Result<String, ArchError> {
 /// nothing: its first line must be the member itself, at depth 0.
 fn rooted_at(dir: &Path, member: &str, tree: &str) -> Result<(), ArchError> {
     let first = tree.lines().next();
-    if first.and_then(parse_tree_line) == Some((0, member)) {
+    if first
+        .and_then(parse_tree_line)
+        .map(|(depth, p)| (depth, package_name(p)))
+        == Some((0, member))
+    {
         tracing::debug!(member, lines = tree.lines().count(), "core tree read");
         return Ok(());
     }
@@ -623,9 +621,8 @@ fn reaches_wire<'a>(
     })
 }
 
-/// Walks `cargo tree --prefix depth --format {p}` output. The path to a line is the
-/// last name seen at each shallower depth. Below a hit, nothing more is reported;
-/// each edge is reported once.
+/// The forbidden edges of `cargo tree --prefix depth --format {p}` output, each with a
+/// shortest path to it. Nothing below a hit is followed.
 fn walk(
     core_name: &str,
     tree: &str,
@@ -633,48 +630,76 @@ fn walk(
     core: &[String],
     forbidden: &BTreeSet<&str>,
 ) -> Vec<Hit> {
+    let graph = graph(tree);
     let mut hits = Vec::new();
-    let mut path: Vec<String> = Vec::new();
     let mut seen = BTreeSet::new();
-    let mut skip_below = usize::MAX;
-    for (depth, dep) in tree.lines().filter_map(parse_tree_line) {
-        path.truncate(depth);
-        path.push(dep.to_owned());
-        if depth > skip_below {
-            continue;
-        }
-        skip_below = usize::MAX;
-        if depth == 0 {
-            continue;
-        }
-        let kind = if forbidden.contains(dep) {
-            Kind::Infrastructure
-        } else if members.contains_key(dep) && !core.iter().any(|c| c == dep) {
-            Kind::Adapter
-        } else {
+    let mut queue = VecDeque::new();
+    if let Some((_, root)) = tree.lines().next().and_then(parse_tree_line) {
+        queue.push_back(vec![root]);
+    }
+    while let Some(path) = queue.pop_front() {
+        let Some(parent) = path.last().copied() else {
             continue;
         };
-        skip_below = depth;
-        let hit = Hit {
-            core: core_name.to_owned(),
-            dep: dep.to_owned(),
-            kind,
-            path: path.clone(),
-            mixed: false,
-        };
-        if seen.insert(hit.edge()) {
-            hits.push(hit);
+        for child in graph.get(parent).into_iter().flatten().copied() {
+            let dep = package_name(child);
+            let mut path = path.clone();
+            path.push(child);
+            let kind = if forbidden.contains(dep) {
+                Kind::Infrastructure
+            } else if members.contains_key(dep) && !core.iter().any(|c| c == dep) {
+                Kind::Adapter
+            } else {
+                if seen.insert(child) {
+                    queue.push_back(path);
+                }
+                continue;
+            };
+            hits.push(Hit {
+                core: core_name.to_owned(),
+                dep: dep.to_owned(),
+                kind,
+                path: path.iter().map(|p| package_name(p).to_owned()).collect(),
+                edge: (parent.to_owned(), child.to_owned()),
+                mixed: false,
+            });
         }
     }
     hits
 }
 
-/// `<depth><name> v<version> …` → (depth, name).
+/// Each package to those it names. Cargo prints a shared subtree once and marks the
+/// other places `(*)`, so the lines alone would lose what hangs below them.
+fn graph(tree: &str) -> BTreeMap<&str, Vec<&str>> {
+    let mut graph: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut path: Vec<&str> = Vec::new();
+    for (depth, package) in tree.lines().filter_map(parse_tree_line) {
+        path.truncate(depth);
+        if let Some(parent) = path.last() {
+            let children = graph.entry(parent).or_default();
+            if !children.contains(&package) {
+                children.push(package);
+            }
+        }
+        path.push(package);
+    }
+    graph
+}
+
+/// `<depth><name> v<version> (<source>) (*)` → (depth, `<name> v<version> (<source>)`):
+/// the whole identity, since a graph can hold two versions of one crate.
 fn parse_tree_line(line: &str) -> Option<(usize, &str)> {
     let digits = line.find(|c: char| !c.is_ascii_digit())?;
     let depth = line.get(..digits)?.parse().ok()?;
-    let (name, _) = line.get(digits..)?.split_once(" v")?;
-    (!name.is_empty() && !name.contains(char::is_whitespace)).then_some((depth, name))
+    let package = line.get(digits..)?.trim_end();
+    let package = package.strip_suffix(" (*)").unwrap_or(package);
+    let name = package_name(package);
+    (package.contains(" v") && !name.is_empty() && !name.contains(char::is_whitespace))
+        .then_some((depth, package))
+}
+
+fn package_name(package: &str) -> &str {
+    package.split_once(" v").map_or(package, |(name, _)| name)
 }
 
 #[cfg(test)]

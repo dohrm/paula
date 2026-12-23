@@ -259,6 +259,17 @@ fn fails_on_a_crate_only_a_mix_with_a_wire_feature_brings_in() {
     let repo = wired("mixed");
     let sqlx = "sqlx = { path = \"../vendor/sqlx\", optional = true }\n";
     let serde = "serde_json = { path = \"../vendor/serde_json\", optional = true }\n";
+    let manifest = |name: &str, version: &str, rest: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \"2021\"\n\n[dependencies]\n{rest}"
+        )
+    };
+    let db = "sqlx = { path = \"../sqlx\", optional = true }\n\n[features]\ndb = [\"dep:sqlx\"]\n";
+    repo.write("ws/vendor/lib2/Cargo.toml", &manifest("lib", "0.2.0", db));
+    repo.write("ws/vendor/lib2/src/lib.rs", "");
+    let bson = manifest("bson", "0.1.0", "lib = { path = \"../lib\" }\n");
+    repo.write("ws/vendor/bson/Cargo.toml", &bson);
+    repo.write("ws/vendor/bson/src/lib.rs", "");
     // Each default build compiles the crate; the first case once passed.
     for (deps, features, path) in [
         (
@@ -276,6 +287,20 @@ fn fails_on_a_crate_only_a_mix_with_a_wire_feature_brings_in() {
             format!("{UTOIPA}{serde}"),
             "openapi = [\"dep:utoipa\"]\nfull = [\"openapi\", \"dep:serde_json\"]",
             "domain reaches serde_json, an infrastructure crate: domain → serde_json",
+        ),
+        // Two versions of lib: the wire one is allowed, the other is not.
+        (
+            format!(
+                "{LIB}lib2 = {{ package = \"lib\", path = \"../vendor/lib2\", optional = true }}\n"
+            ),
+            "openapi = [\"lib/db\"]\nfull = [\"openapi\", \"lib2/db\"]",
+            "domain reaches sqlx, an infrastructure crate: domain → lib → sqlx",
+        ),
+        // Cargo prints lib's subtree under bson, which the wire feature allows.
+        (
+            format!("bson = {{ path = \"../vendor/bson\", optional = true }}\n{LIB}"),
+            "openapi = [\"dep:bson\"]\nfull = [\"openapi\", \"lib/db\"]",
+            "domain reaches sqlx, an infrastructure crate: domain → lib → sqlx",
         ),
     ] {
         repo.domain_deps(
