@@ -77,53 +77,15 @@ cycle2 = ["cycle"]
 }
 
 #[test]
-fn a_dependency_only_a_switched_off_feature_names_is_mixed() {
-    let mixed = |features: &str| {
-        let table = features_of(&toml_table(&format!(
-            "[dependencies]\nlib = \"1\"\n[dev-dependencies]\nhelpers = \"1\"\n[features]\n{features}"
-        )));
-        mixed_feature(&table, &names(&["openapi"]))
-    };
-    let hidden = |entry: &str| Some(("full".to_owned(), names(&[entry])));
-    let wire = "openapi = [\"dep:utoipa\"]\n";
-    assert_eq!(
-        mixed(&format!(
-            "{wire}full = [\"openapi\", \"dep:sqlx\"]\ndefault = [\"full\"]"
-        )),
-        hidden("dep:sqlx")
-    );
-    assert_eq!(
-        mixed(&format!("{wire}full = [\"openapi\", \"lib/db\"]")),
-        hidden("lib/db")
-    );
-    assert_eq!(
-        mixed(&format!(
-            "{wire}full = [\"openapi\", \"dep:lib\"]\nstore = [\"lib?/db\"]"
-        )),
-        hidden("dep:lib")
-    );
-    // Named by a feature that is on, or by the wire feature itself: nothing is hidden.
-    for full in [
-        "full = [\"openapi\", \"store\"]\nstore = [\"dep:sqlx\"]",
-        "full = [\"openapi\", \"dep:sqlx\"]\nstore = [\"dep:sqlx\"]",
-        "full = [\"openapi\", \"dep:utoipa\"]",
-        "full = [\"openapi\"]",
-        "full = [\"openapi\", \"dep:lib\"]\nstore = [\"lib/db\"]",
-        "full = [\"openapi\", \"helpers/db\"]",
-    ] {
-        assert_eq!(mixed(&format!("{wire}{full}")), None, "{full}");
-    }
-}
-
-#[test]
-fn walk_reports_the_path_once_and_nothing_below_a_hit() {
+fn hits_give_the_first_path_per_crate_and_nothing_below_a_hit() {
     let tree = "0domain v0.1.0\n1orm v0.1.0\n2sqlx v0.1.0\n3hyper v1.0.0\n1sqlx v0.1.0\n1adapter v0.1.0\n1clean v0.1.0\n";
     let members = BTreeMap::from([
         ("domain".to_owned(), PathBuf::new()),
         ("adapter".to_owned(), PathBuf::new()),
     ]);
     let forbidden = BTreeSet::from(["sqlx", "hyper"]);
-    let hits = walk("domain", tree, &members, &names(&["domain"]), &forbidden);
+    let edges = walk("domain", tree, &members, &names(&["domain"]), &forbidden);
+    let hits = once_per_crate(edges.into_iter());
     assert_eq!(
         hits,
         vec![
@@ -132,12 +94,14 @@ fn walk_reports_the_path_once_and_nothing_below_a_hit() {
                 dep: "sqlx".to_owned(),
                 kind: Kind::Infrastructure,
                 path: names(&["domain", "orm", "sqlx"]),
+                mixed: false,
             },
             Hit {
                 core: "domain".to_owned(),
                 dep: "adapter".to_owned(),
                 kind: Kind::Adapter,
                 path: names(&["domain", "adapter"]),
+                mixed: false,
             },
         ]
     );

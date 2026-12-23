@@ -245,34 +245,76 @@ fn passes_a_declared_wire_feature_that_pulls_serde_json() {
     assert_eq!(code, Some(0), "{err}");
 }
 
+const MIXED: &str = "only when a wire feature and another one are both on";
+const UTOIPA: &str = "utoipa = { path = \"../vendor/utoipa\", optional = true }\n";
+const LIB: &str = "lib = { path = \"../vendor/lib\", optional = true }\n";
+
+/// The domain with `openapi` as its wire feature.
+fn wired(name: &str) -> Repo {
+    Repo::new(name, "core = [\"domain\"]\nwire-features = [\"openapi\"]\n")
+}
+
 #[test]
-fn fails_when_an_umbrella_feature_hides_a_dependency_behind_a_wire_one() {
-    let repo = Repo::new(
-        "mixed",
-        "core = [\"domain\"]\nwire-features = [\"openapi\"]\n",
-    );
-    let deps = "utoipa = { path = \"../vendor/utoipa\", optional = true }\n\
-                sqlx = { path = \"../vendor/sqlx\", optional = true }\n";
-    let features = "\n[features]\ndefault = [\"full\"]\nopenapi = [\"dep:utoipa\"]\n";
-    // The default build compiles sqlx: this once passed.
-    repo.domain_deps(
-        deps,
-        &format!("{features}full = [\"openapi\", \"dep:sqlx\"]\n"),
-    );
-    let (code, _, err) = repo.run();
-    assert_eq!(code, Some(1), "{err}");
-    assert_contains(
-        &err,
-        "domain feature `full` turns on a wire feature and also dep:sqlx",
-    );
-    // The advised split makes it visible to the walk.
-    repo.domain_deps(
-        deps,
-        &format!("{features}full = [\"openapi\", \"store\"]\nstore = [\"dep:sqlx\"]\n"),
-    );
-    let (code, _, err) = repo.run();
-    assert_eq!(code, Some(1), "{err}");
-    assert_contains(&err, "domain reaches sqlx, an infrastructure crate");
+fn fails_on_a_crate_only_a_mix_with_a_wire_feature_brings_in() {
+    let repo = wired("mixed");
+    let sqlx = "sqlx = { path = \"../vendor/sqlx\", optional = true }\n";
+    let serde = "serde_json = { path = \"../vendor/serde_json\", optional = true }\n";
+    // Each default build compiles the crate; the first case once passed.
+    for (deps, features, path) in [
+        (
+            format!("{UTOIPA}{sqlx}"),
+            "openapi = [\"dep:utoipa\"]\nfull = [\"openapi\", \"dep:sqlx\"]",
+            "domain reaches sqlx, an infrastructure crate: domain → sqlx",
+        ),
+        (
+            LIB.to_owned(),
+            "openapi = [\"dep:lib\"]\nstore = [\"lib?/db\"]\nfull = [\"openapi\", \"store\"]",
+            "domain reaches sqlx, an infrastructure crate: domain → lib → sqlx",
+        ),
+        // The wire feature brings serde_json in too, but not from the domain itself.
+        (
+            format!("{UTOIPA}{serde}"),
+            "openapi = [\"dep:utoipa\"]\nfull = [\"openapi\", \"dep:serde_json\"]",
+            "domain reaches serde_json, an infrastructure crate: domain → serde_json",
+        ),
+    ] {
+        repo.domain_deps(
+            &deps,
+            &format!("\n[features]\ndefault = [\"full\"]\n{features}\n"),
+        );
+        let (code, _, err) = repo.run();
+        assert_eq!(code, Some(1), "{features}\n{err}");
+        assert_contains(&err, path);
+        assert_contains(&err, MIXED);
+    }
+}
+
+#[test]
+fn passes_a_mixed_feature_that_reaches_nothing_forbidden() {
+    let repo = wired("mixed-clean");
+    let lib = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+               [dependencies]\nsqlx = { path = \"../sqlx\", optional = true }\n\n\
+               [features]\ndb = [\"dep:sqlx\"]\nextra = []\n";
+    repo.write("ws/vendor/lib/Cargo.toml", lib);
+    let dev = "\n[dev-dependencies]\nlib = { path = \"../vendor/lib\" }\n";
+    let declared = "lib = { path = \"../vendor/lib\", features = [\"extra\"] }\n";
+    for (deps, tail, features) in [
+        (LIB, "", "full = [\"openapi\", \"dep:lib\"]"),
+        (
+            LIB,
+            "",
+            "store = [\"lib/extra\"]\nfull = [\"openapi\", \"lib?/extra\"]",
+        ),
+        (declared, "", "full = [\"openapi\", \"lib/extra\"]"),
+        ("", dev, "full = [\"openapi\", \"lib/db\"]"),
+    ] {
+        repo.domain_deps(
+            &format!("{UTOIPA}{deps}"),
+            &format!("{tail}\n[features]\nopenapi = [\"dep:utoipa\"]\n{features}\n"),
+        );
+        let (code, _, err) = repo.run();
+        assert_eq!(code, Some(0), "{features}\n{err}");
+    }
 }
 
 #[test]
