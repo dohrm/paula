@@ -84,7 +84,7 @@ fn parse_id(id: Option<&str>) -> Result<Option<String>, AdrError> {
 }
 
 /// Deleted records whose number is gone from the corpus, newest deletion per number.
-#[tracing::instrument(level = "debug", skip(repo, head, names))]
+#[tracing::instrument(level = "debug", skip_all, fields(dir = corpus_dir, only))]
 fn retired_records(
     repo: &git::Repo,
     head: gix::ObjectId,

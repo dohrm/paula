@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Parser;
-use paula::checks::{self, adr, all, arch, config, docs, explain, prd};
+use paula::checks::{self, adr, all, arch, config, docs, explain, prd, rust};
 use paula::report::Report;
 
 mod cli;
@@ -35,6 +35,7 @@ fn as_json(command: &Command, report: Report) -> Report {
         | Command::Config(_)
         | Command::Adr(_)
         | Command::Arch(_)
+        | Command::Rust(_)
         | Command::Docs(_)
         | Command::Prd(_) => report,
     }
@@ -47,6 +48,7 @@ fn dispatch(root: &Path, command: &Command) -> Report {
         Command::Config(c) => config::run(root, c),
         Command::Adr(c) => adr::run(root, c),
         Command::Arch(c) => arch::run(root, c),
+        Command::Rust(c) => rust::run(root, c),
         Command::Docs(c) => docs::run(root, c),
         Command::Prd(c) => prd::run(root, c),
     }

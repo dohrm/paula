@@ -54,7 +54,8 @@ fn a_clean_repository_passes_and_names_what_had_nothing_to_verify() {
         last(&out),
         "check: 1 passed; nothing to verify: config check (no paula.toml), \
          docs check (no document in docs/), prd check (no docs/PRD.md), arch rust (no Rust module declares a core), \
-         arch typescript (no TypeScript module declares a layout)."
+         arch typescript (no TypeScript module declares a layout), \
+         rust check (no Rust module)."
     );
 }
 
@@ -74,7 +75,7 @@ fn every_check_runs_and_the_failed_ones_are_named() {
     assert!(err.contains("app reaches sqlx"), "{err}");
     assert_eq!(
         last(&err),
-        "check: 2 passed; failed: adr check, prd check, arch rust; \
+        "check: 3 passed; failed: adr check, prd check, arch rust; \
          nothing to verify: arch typescript (no TypeScript module declares a layout)."
     );
 }
@@ -105,7 +106,7 @@ fn a_check_that_cannot_answer_outweighs_a_failed_one() {
     assert_eq!(code, Some(2), "{err}");
     assert_eq!(
         last(&err),
-        "check: 2 passed; failed: prd check; could not answer: arch rust; \
+        "check: 2 passed; failed: prd check; could not answer: arch rust, rust check; \
          nothing to verify: adr check (no docs/adr/ directory), \
          arch typescript (no TypeScript module declares a layout)."
     );

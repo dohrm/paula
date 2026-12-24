@@ -8,6 +8,7 @@ plus the npm packages of `portal`, installed once by `just portal-tools`.
 |---|---|
 | `rust/parking` | A clean Rust app: every check green, then the ADR lifecycle (status moved without a commit, a retired record leaving a dangling reference, `adr retired`). |
 | `rust/stock` | A working app whose core depends on its storage adapter: `arch rust` exits 1; with a broken manifest, 2. |
+| `rust/ledger` | Source conventions: inline tests, two integration crates and a catch-all error, then the same code in order. |
 | `portal` | A React portal's module map: clean, then a feature importing another one; `arch typescript` drives the project's own dependency-cruiser. |
 | `editorial` | Document budgets: advisory by default, failing under `--strict`; a broken index link. |
 | `config-typo` | A mistyped `paula.toml` key and the diagnostic it gets. |

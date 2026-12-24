@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use crate::config::{Forbidden, Side};
+use crate::support::cargo;
 
-use super::{ArchError, cargo, package_name, parse_tree_line, rooted_at};
+use super::{ArchError, package_name, parse_tree_line, rooted_at};
 
 /// A package that declares crates of both sides.
 #[derive(Debug, PartialEq, Eq)]
@@ -31,7 +32,7 @@ pub fn check(
         // Run from the package itself: `-p <name>` is ambiguous when a dependency has
         // the same name, as a `postgres` adapter and the published crate do.
         let dir = manifest.parent().unwrap_or(manifest);
-        let tree = cargo(dir, &args())?;
+        let tree = cargo::run(dir, &args())?;
         rooted_at(dir, name, &tree)?;
         merged.extend(merge(name, &direct(&tree), builtin));
     }

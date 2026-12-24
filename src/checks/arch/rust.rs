@@ -23,8 +23,7 @@ use std::path::{Path, PathBuf};
 use crate::config::{self, ConfigError, Exception, Forbidden, Hexagonal, Lang, Module};
 use crate::report::{Level, Report, exit, see};
 use crate::rules::Rule;
-use crate::support::paths::normalize;
-use crate::support::process;
+use crate::support::cargo::{self, CargoError};
 
 mod sides;
 
@@ -44,12 +43,8 @@ pub enum ArchError {
         .root.join(config::FILE_NAME).display()
     )]
     NoDeclaration { root: PathBuf },
-    #[error("{PREFIX}: `cargo {command}` failed in {}:\n{detail}", .dir.display())]
-    Cargo {
-        dir: PathBuf,
-        command: String,
-        detail: String,
-    },
+    #[error("{PREFIX}: {0}")]
+    Cargo(#[from] CargoError),
     #[error(
         "{PREFIX}: `cargo tree -p {member}` in {}: expected its first line to be \
          `0{member} v…`, got {}; cannot read the dependency tree",
@@ -88,7 +83,7 @@ impl ArchError {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Config(e) => e.exit_code(),
-            Self::Cargo { .. }
+            Self::Cargo(_)
             | Self::UnexpectedTree { .. }
             | Self::ReadManifest { .. }
             | Self::ParseManifest { .. } => exit::CANNOT_ANSWER,
@@ -286,8 +281,8 @@ fn check_module(
     hex: &Hexagonal,
     builtin: &[Forbidden],
 ) -> Result<ModuleReport, ArchError> {
-    let dir = module_dir(root, &module.path);
-    let members = members(&dir)?;
+    let dir = cargo::module_dir(root, &module.path);
+    let members = cargo::members(&dir)?;
     let unknown: Vec<String> = hex
         .core
         .iter()
@@ -388,7 +383,7 @@ impl Member<'_> {
 
     /// The package's dependency tree with exactly `features` on.
     fn tree(&self, features: &[String], edges: &str) -> Result<String, ArchError> {
-        let tree = cargo(self.dir, &tree_args(self.name, features, edges))?;
+        let tree = cargo::run(self.dir, &tree_args(self.name, features, edges))?;
         rooted_at(self.dir, self.name, &tree)?;
         Ok(tree)
     }
@@ -412,17 +407,6 @@ fn once_per_crate(hits: impl IntoIterator<Item = Hit>) -> Vec<Hit> {
     hits.into_iter()
         .filter(|h| seen.insert(h.dep.clone()))
         .collect()
-}
-
-/// Where cargo runs: the module path under the root, the root itself for `.`, so a
-/// message names `a`, not `a/.`.
-fn module_dir(root: &Path, path: &Path) -> PathBuf {
-    let path = normalize(path);
-    if path.as_os_str().is_empty() {
-        root.to_path_buf()
-    } else {
-        root.join(path)
-    }
 }
 
 /// The built-in forbidden crates, then the module's `forbid.extend`, each with why. An
@@ -522,19 +506,6 @@ fn tree_args(name: &str, features: &[String], edges: &str) -> Vec<String> {
     args
 }
 
-fn cargo(dir: &Path, args: &[String]) -> Result<String, ArchError> {
-    let failed = |detail: String| ArchError::Cargo {
-        dir: dir.to_path_buf(),
-        command: args.first().cloned().unwrap_or_default(),
-        detail,
-    };
-    let out = process::run("cargo", args, dir).map_err(|e| failed(e.to_string()))?;
-    if !out.status.success() {
-        return Err(failed(String::from_utf8_lossy(&out.stderr).into_owned()));
-    }
-    String::from_utf8(out.stdout).map_err(|e| failed(format!("output is not UTF-8: {e}")))
-}
-
 /// The walk reads depths, so a tree it cannot read would report clean having walked
 /// nothing: its first line must be the member itself, at depth 0.
 fn rooted_at(dir: &Path, member: &str, tree: &str) -> Result<(), ArchError> {
@@ -552,36 +523,6 @@ fn rooted_at(dir: &Path, member: &str, tree: &str) -> Result<(), ArchError> {
         member: member.to_owned(),
         first: first.map(str::to_owned),
     })
-}
-
-/// Workspace members by package name, to their manifest path.
-fn members(dir: &Path) -> Result<BTreeMap<String, PathBuf>, ArchError> {
-    let args = [
-        "tree",
-        "--workspace",
-        "--depth",
-        "0",
-        "--prefix",
-        "none",
-        "--color",
-        "never",
-    ]
-    .iter()
-    .map(|s| (*s).to_owned())
-    .chain(["--format".to_owned(), "{p}".to_owned()])
-    .collect::<Vec<_>>();
-    let text = cargo(dir, &args)?;
-    Ok(text.lines().filter_map(parse_member).collect())
-}
-
-/// `name v0.1.0 (/abs/dir)` → (`name`, `/abs/dir/Cargo.toml`).
-fn parse_member(line: &str) -> Option<(String, PathBuf)> {
-    let line = line.trim_end();
-    let line = line.strip_suffix(" (proc-macro)").unwrap_or(line);
-    let (name, rest) = line.split_once(" v")?;
-    let (_, dir) = rest.split_once(" (")?;
-    let dir = dir.strip_suffix(')')?;
-    Some((name.to_owned(), Path::new(dir).join("Cargo.toml")))
 }
 
 type Features = BTreeMap<String, Vec<String>>;

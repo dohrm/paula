@@ -17,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::ValueEnum;
 
 use crate::config::{self, ConfigError, Lang, Layout, Module};
-use crate::report::{Level, Report, exit, see};
+use crate::report::{Report, exit};
 use crate::rules::Rule;
 use crate::support::paths::is_dir;
 use crate::support::process;
@@ -149,19 +149,8 @@ fn render(module: &Path, cruise: &Cruise, report: &mut Report) {
         ));
         return;
     }
-    report.warn(&format!(
-        "{PREFIX}: {module}: imports the module map forbids:"
-    ));
-    for (rule, import) in &cruise.violations {
-        let what = format!("{}: {import}", rule.id());
-        report.warn(&format!("  - {what}"));
-        report.find(*rule, Level::Error, format!("{module}: {what}"));
-    }
-    for rule in Rule::value_variants() {
-        if cruise.violations.iter().any(|(r, _)| r == rule) {
-            report.warn(&format!("  Why and how to fix it: {}", see(*rule)));
-        }
-    }
+    let heading = format!("{PREFIX}: {module}: imports the module map forbids:");
+    report.broken(&heading, &cruise.violations);
 }
 
 #[tracing::instrument(level = "debug", skip_all, fields(module = %module.path.display()))]

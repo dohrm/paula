@@ -13,6 +13,7 @@ pub mod config;
 pub mod docs;
 pub mod explain;
 pub mod prd;
+pub mod rust;
 
 /// `Some` when no check can answer: the built-in defaults do not parse (a broken
 /// build), or `--root` names no directory — read as an empty repository, a missing
