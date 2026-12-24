@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::defaults::{self, Defaults, DefaultsError};
-use super::schema::{Adr, Config, normalize_prefix};
+use super::schema::{Adr, Config, Lang, Module, normalize_prefix};
 use crate::report::exit;
 
 /// The only format version this build reads.
@@ -38,6 +38,13 @@ pub enum ConfigError {
     ReferenceExcludeOutsideRepo { path: PathBuf, entry: String },
     #[error("{path}: module `{module}`: `hexagonal.core` is empty; name the core package(s)")]
     EmptyCore { path: PathBuf, module: PathBuf },
+    #[error("{path}: module `{module}`: `{key}` does not apply to lang \"{lang}\"; remove it")]
+    NotForLang {
+        path: PathBuf,
+        module: PathBuf,
+        key: &'static str,
+        lang: Lang,
+    },
     #[error("{path}: module `{module}`: exception `{from}` -> `{to}` has no reason")]
     ExceptionWithoutReason {
         path: PathBuf,
@@ -59,6 +66,7 @@ impl ConfigError {
             | Self::EmptyAdrEntry { .. }
             | Self::ReferenceExcludeOutsideRepo { .. }
             | Self::EmptyCore { .. }
+            | Self::NotForLang { .. }
             | Self::ExceptionWithoutReason { .. } => exit::VIOLATION,
         }
     }
@@ -115,6 +123,14 @@ pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
 fn validate(config: &Config, path: &Path) -> Result<(), ConfigError> {
     validate_adr(&config.adr, path)?;
     for module in &config.modules {
+        if let Some(key) = misplaced(module) {
+            return Err(ConfigError::NotForLang {
+                path: path.to_path_buf(),
+                module: module.path.clone(),
+                key,
+                lang: module.lang,
+            });
+        }
         let Some(hex) = &module.hexagonal else {
             continue;
         };
@@ -134,6 +150,15 @@ fn validate(config: &Config, path: &Path) -> Result<(), ConfigError> {
         }
     }
     Ok(())
+}
+
+/// The key of a check the module's language does not have: ignored, it would read as
+/// enforced.
+fn misplaced(module: &Module) -> Option<&'static str> {
+    match module.lang {
+        Lang::Rust => module.layout.map(|_| "layout"),
+        Lang::TypeScript => module.hexagonal.as_ref().map(|_| "hexagonal"),
+    }
 }
 
 fn validate_adr(adr: &Adr, path: &Path) -> Result<(), ConfigError> {

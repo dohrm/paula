@@ -88,6 +88,20 @@ impl Fixture {
         self.git(&["commit", "-q", "-m", message]);
     }
 
+    /// The clean portal of `demo/portal` in `dir`, without its declaration.
+    pub(super) fn portal(&self, dir: &str) {
+        copy(Path::new("demo/portal/src"), &self.path(dir).join("src"));
+        let tsconfig = fs::read_to_string("demo/portal/tsconfig.json").unwrap();
+        self.write(&format!("{dir}/tsconfig.json"), &tsconfig);
+    }
+
+    /// The npm packages `just portal-tools` installs, linked into `dir`.
+    pub(super) fn link_portal_tools(&self, dir: &str) {
+        let tools = fs::canonicalize("demo/portal/node_modules")
+            .expect("the portal tests need dependency-cruiser: run `just portal-tools`");
+        std::os::unix::fs::symlink(tools, self.path(dir).join("node_modules")).unwrap();
+    }
+
     pub(super) fn paula(&self, args: &[&str]) -> Run {
         self.paula_in(&self.dir, args, None)
     }
@@ -112,6 +126,19 @@ impl Fixture {
             out: format!("{stdout}{stderr}"),
             stdout,
             stderr,
+        }
+    }
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let dest = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &dest);
+        } else {
+            fs::copy(entry.path(), dest).unwrap();
         }
     }
 }

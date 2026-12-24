@@ -10,7 +10,7 @@ fn copy_project(source: &Path, dest: &Path) {
     for entry in fs::read_dir(source).unwrap() {
         let entry = entry.unwrap();
         let name = entry.file_name();
-        if name == "target" || name == ".git" {
+        if name == "target" || name == "node_modules" || name == ".git" {
             continue;
         }
         let to = dest.join(name);
@@ -117,6 +117,21 @@ fn stock() {
     println!("\nRemove the storage manifest");
     fs::remove_file(stock.path("storage/Cargo.toml")).unwrap();
     check(&stock, "arch rust", 2, "", "`cargo tree` failed");
+}
+
+#[test]
+fn portal() {
+    let portal = project("portal");
+    portal.link_portal_tools(".");
+    let clean = "9 source file(s) follow the module map";
+    check(&portal, "arch typescript", 0, clean, "");
+    println!("\nLet billing read the users feature");
+    portal.write(
+        "src/features/billing/logic/who.ts",
+        "import { currentUser } from '../../users/api'\n\nexport const who = currentUser()\n",
+    );
+    let import = "src/features/billing/logic/who.ts → src/features/users/api/index.ts";
+    check(&portal, "arch typescript", 1, "", import);
 }
 
 #[test]

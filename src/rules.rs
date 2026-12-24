@@ -19,6 +19,11 @@ pub enum Rule {
     DocumentBudgets,
     HexagonalBoundaries,
     WebAndDatabaseApart,
+    NoCrossFeature,
+    UiImportsNoFeature,
+    CoreImportsNoFeature,
+    GeneratedClientInFeatureApi,
+    LocalImportResolves,
 }
 
 impl Rule {
@@ -34,6 +39,11 @@ impl Rule {
             Self::DocumentBudgets => "Document budgets",
             Self::HexagonalBoundaries => "Hexagonal boundaries",
             Self::WebAndDatabaseApart => "Web and database apart",
+            Self::NoCrossFeature => "No cross feature",
+            Self::UiImportsNoFeature => "UI imports no feature",
+            Self::CoreImportsNoFeature => "Core imports no feature",
+            Self::GeneratedClientInFeatureApi => "Generated client in feature api",
+            Self::LocalImportResolves => "Local import resolves",
         }
     }
 

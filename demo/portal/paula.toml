@@ -1,0 +1,6 @@
+version = 1
+
+[[module]]
+path = "."
+lang = "typescript"
+layout = "portal-flat"

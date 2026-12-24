@@ -52,6 +52,11 @@ from = "domain"
 to = "serde_json"
 reason = "legacy JSON column; tracked in #142"   # refused without a reason
 
+[[module]]
+path = "apps/web"
+lang = "typescript"
+layout = "portal-flat"            # src/{ui,layouts,core,features,pages}
+
 [docs]                            # `paula docs check`; every budget is optional
 dir = "docs"
 index-ceiling = 500               # words; fallback for a document without its own
@@ -79,6 +84,7 @@ dirs, budgets, ADR statuses, forbidden crates — lives in
 | `paula adr retired [NNNN]` | available: records deleted from the corpus, read from git history |
 | `paula docs check [--strict]` | available, ported from `docs-check.mjs` + `experience-check.mjs` |
 | `paula arch rust` | available, ported from `hexagonal-check.mjs` |
+| `paula arch typescript` | available, ported from `dependency-cruiser.cjs` and `local-bin.sh` |
 
 `paula arch rust` resolves each `core` package of a `lang = "rust"` module with a
 `[module.hexagonal]` table alone (`cargo tree -p`, run in the module `path`), every
@@ -90,6 +96,13 @@ the core declares both a web framework and a database driver. An `exception` tol
 `from` core package → `to` forbidden crate edge and is printed with its reason; an
 exception that matches nothing fails, so a hole never outlives its cause. No such
 module declared fails too: a green that checked nothing is a lie.
+
+`paula arch typescript` checks the imports of each `lang = "typescript"` module that
+declares `layout = "portal-flat"`. It runs the project's own dependency-cruiser, found in
+the `node_modules` of the module or of a parent up to the repository root; paula never
+downloads it, and a missing one exits 2. The module needs a `tsconfig.json` and a
+TypeScript version dependency-cruiser supports. Paula reads the report, not the exit code:
+a run that read no source, or that warns it may have missed some, exits 2.
 
 Each V0 port uses the claude-rules script as its oracle: same fixtures, same verdict.
 

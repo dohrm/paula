@@ -260,6 +260,7 @@ fn check(root: &Path) -> Result<Vec<ModuleReport>, ArchError> {
                     modules.push(check_module(root, module, hex, builtin)?);
                 }
             }
+            Lang::TypeScript => {}
         }
     }
     if modules.is_empty() {

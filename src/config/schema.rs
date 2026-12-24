@@ -141,6 +141,8 @@ pub struct Module {
     pub lang: Lang,
     /// Present when the module follows the hexagonal dependency rule.
     pub hexagonal: Option<Hexagonal>,
+    /// Present when the module's directories follow a known map.
+    pub layout: Option<Layout>,
 }
 
 /// Languages `paula` can check. A new variant arrives with its first check.
@@ -148,6 +150,24 @@ pub struct Module {
 #[serde(rename_all = "lowercase")]
 pub enum Lang {
     Rust,
+    TypeScript,
+}
+
+impl fmt::Display for Lang {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Rust => "rust",
+            Self::TypeScript => "typescript",
+        })
+    }
+}
+
+/// A module map `paula` knows the import rules of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Layout {
+    /// `src/{ui,layouts,core,features,pages}`, one directory per feature.
+    PortalFlat,
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]

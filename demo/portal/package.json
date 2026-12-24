@@ -1,0 +1,9 @@
+{
+  "name": "portal-demo",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "dependency-cruiser": "18.9.1",
+    "typescript": "5.9.3"
+  }
+}
