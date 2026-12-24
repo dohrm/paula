@@ -176,10 +176,10 @@ fn check(root: &Path, strict: bool, format: bool) -> Result<Report, AdrError> {
         && !check.errors.is_empty()
     {
         for error in &check.errors {
-            report.warn(error);
+            report.violation(Rule::AdrFormat, error);
         }
         for problem in records.iter().filter_map(|r| r.problem.as_deref()) {
-            report.warn(problem);
+            report.violation(Rule::AdrLifecycle, problem);
         }
         report.warn(&format!(
             "{CHECK}: {} format problem(s) — {}",
@@ -206,7 +206,7 @@ fn verdict(
         return close(report, &clean, warnings, strict, &corpus.budget_note());
     }
     for problem in &problems {
-        report.warn(problem);
+        report.violation(Rule::AdrLifecycle, problem);
     }
     report.warn(&format!(
         "\n{CHECK}: {} status problem(s) — an agent proposes, a human accepts: {}",

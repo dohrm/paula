@@ -21,6 +21,29 @@ pub fn see(rule: Rule) -> String {
     format!("run `paula explain {}`", rule.id())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Error,
+    /// Does not fail the check; `--strict` makes it an [`Level::Error`].
+    Warning,
+}
+
+impl Level {
+    /// The level of what only `--strict` fails on.
+    pub fn advisory(strict: bool) -> Self {
+        if strict { Self::Error } else { Self::Warning }
+    }
+}
+
+/// One thing to fix, for a reader that does not parse text.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Finding {
+    /// `None` when the check stopped before it could apply a rule.
+    pub rule: Option<Rule>,
+    pub level: Level,
+    pub message: String,
+}
+
 /// Lines for stdout (results) and stderr (problems, warnings), and the exit code.
 /// Every command ends with one verdict line, prefixed by its name: on stdout when
 /// clean, on stderr otherwise — the stream holding it is written last.
@@ -32,6 +55,10 @@ pub struct Report {
     /// Why the check had nothing to verify. Its exit stays clean, so a gate can be wired
     /// early, but `paula check` does not count it as a pass.
     pub idle: Option<String>,
+    /// What the text says is wrong, one entry per problem.
+    pub findings: Vec<Finding>,
+    /// The checks a `paula check` ran, by command name.
+    pub checks: Vec<(&'static str, Report)>,
 }
 
 impl Report {
@@ -47,13 +74,33 @@ impl Report {
         self.err.push('\n');
     }
 
+    pub fn find(&mut self, rule: Rule, level: Level, message: impl Into<String>) {
+        self.findings.push(Finding {
+            rule: Some(rule),
+            level,
+            message: message.into(),
+        });
+    }
+
+    /// A violation: its line on stderr and its finding.
+    pub fn violation(&mut self, rule: Rule, line: &str) {
+        self.warn(line);
+        self.find(rule, Level::Error, line);
+    }
+
     /// A command that stopped before a verdict: why, on stderr, and its exit code.
     pub fn stopped(exit: u8, why: impl Display) -> Self {
         let mut report = Self {
             exit,
             ..Self::default()
         };
-        report.warn(&why.to_string());
+        let message = why.to_string();
+        report.warn(&message);
+        report.findings.push(Finding {
+            rule: None,
+            level: Level::Error,
+            message,
+        });
         report
     }
 

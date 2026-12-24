@@ -25,11 +25,19 @@ pub enum Command {
         /// Fail on the warnings too.
         #[arg(long)]
         strict: bool,
+        /// One JSON document on stdout instead of the text.
+        #[cfg(feature = "json")]
+        #[arg(long)]
+        json: bool,
     },
     /// Why a rule exists, an example and the fix; without a rule, the list of rules.
     Explain {
         #[arg(value_enum, hide_possible_values = true)]
         rule: Option<Rule>,
+        /// One JSON document on stdout instead of the text.
+        #[cfg(feature = "json")]
+        #[arg(long)]
+        json: bool,
     },
     /// The `paula.toml` declaration itself.
     #[command(subcommand)]

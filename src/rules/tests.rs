@@ -12,12 +12,7 @@ fn every_section_is_a_rule_and_every_rule_a_section() {
 #[test]
 fn every_rule_has_a_why_an_example_and_a_fix() {
     for rule in Rule::value_variants() {
-        let text = rule.text();
-        let (why, rest) = text.split_once("\n### Example\n").expect(&text);
-        let (example, fix) = rest.split_once("\n### Fix\n").expect(&text);
-        for part in [why, example, fix] {
-            assert!(!part.trim().is_empty(), "{rule:?}: {text}");
-        }
+        assert!(rule.parts().iter().all(|p| !p.is_empty()), "{rule:?}");
     }
 }
 

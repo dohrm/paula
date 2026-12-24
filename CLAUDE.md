@@ -34,6 +34,9 @@ real invariant keeps `#[allow(..., reason = "...")]`).
 - `src/rules.rs`: the `Rule` enum. Each rule is a section of `docs/checks.md`, embedded
   in the binary for `paula explain`: a why, `### Example`, `### Fix`. No `## ` line
   inside a section, not even in a fenced example.
+- `src/json.rs`: `--json`, the only module that uses `serde_json`, behind the `json`
+  feature. A check never knows about it: it records each problem as a `Finding` next to
+  its text line. The field names are a versioned contract.
 - `src/config/`: `paula.toml` (schema, load) and `defaults.toml`, the built-in
   defaults — dirs, budgets, ADR statuses and sections, never-scanned paths, forbidden
   crates. Data goes there (every ban or exemption with its `reason`), embedded with

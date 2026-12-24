@@ -7,6 +7,8 @@ mod demo;
 mod docs_check;
 mod explain;
 mod fixture;
+#[cfg(feature = "json")]
+mod json;
 mod missing_root;
 mod prd;
 mod stream_order;
