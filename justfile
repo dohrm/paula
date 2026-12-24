@@ -1,6 +1,6 @@
 # Gates — the same commands locally, in hooks and in CI.
 
-check: lint secret-scan
+check: lint secret-scan portal-tools
     cargo test --all-targets
     cargo deny check bans licenses sources
     cargo machete --skip-target-dir
@@ -9,6 +9,10 @@ check: lint secret-scan
 # paula checks paula: every ported check runs on this repository.
 self:
     cargo run -q -- check --strict
+
+# The dependency-cruiser the portal tests drive, installed again when its lock changes.
+portal-tools:
+    @[ demo/portal/node_modules/.package-lock.json -nt demo/portal/package-lock.json ] || npm ci --prefix demo/portal --ignore-scripts --no-audit --no-fund
 
 # ADR-0002: refuse a tracked env file by name, then scan the history with gitleaks.
 secret-scan:
@@ -29,8 +33,8 @@ audit:
     cargo deny check advisories
 
 # Run the same scenarios as CI, with Paula's output or release timings.
-demo:
+demo: portal-tools
     cargo test --test it demo:: -- --nocapture --test-threads=1
 
-bench:
+bench: portal-tools
     PAULA_DEMO_BENCH=1 cargo test --release --test it demo:: -- --nocapture --test-threads=1

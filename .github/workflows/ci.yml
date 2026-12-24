@@ -15,6 +15,11 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: demo/portal/package-lock.json
       - uses: taiki-e/install-action@v2
         with:
           tool: just,cargo-deny,cargo-machete

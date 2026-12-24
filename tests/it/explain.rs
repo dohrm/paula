@@ -17,7 +17,8 @@ fn every_rule_named_in_a_failure_is_explained() {
     let repo = Fixture::new();
     repo.write(
         "paula.toml",
-        "version = 1\n[[module]]\npath = \".\"\nlang = \"rust\"\n[module.hexagonal]\ncore = [\"app\"]\n",
+        "version = 1\n[[module]]\npath = \".\"\nlang = \"rust\"\n[module.hexagonal]\ncore = [\"app\"]\n\
+         [[module]]\npath = \"web\"\nlang = \"typescript\"\nlayout = \"portal-flat\"\n",
     );
     let package = "version = \"0.1.0\"\nedition = \"2021\"\n";
     repo.write(
@@ -42,6 +43,18 @@ fn every_rule_named_in_a_failure_is_explained() {
             &format!("[package]\nname = \"{name}\"\n{package}"),
         );
         repo.write(&format!("vendor/{name}/src/lib.rs"), "");
+    }
+    repo.portal("web");
+    repo.link_portal_tools("web");
+    let generated = "import { listInvoices } from '../api/generated/sdk.gen'\n";
+    for (file, import) in [
+        ("features/billing/logic/a.ts", "import '../../users/api'\n"),
+        ("ui/a.ts", "import '../features/users/api'\n"),
+        ("core/a.ts", "import '../features/users/api'\n"),
+        ("pages/a.ts", generated),
+        ("pages/b.ts", "import './absent'\n"),
+    ] {
+        repo.write(&format!("web/src/{file}"), import);
     }
     repo.write("docs/adr/0001-one.md", NO_CONTEXT);
     repo.write("docs/PRD.md", "# P\n");

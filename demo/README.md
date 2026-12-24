@@ -1,12 +1,14 @@
 # Demos
 
 Small, self-contained projects played against the real `paula` binary, Cargo and a
-throwaway Git repository (`tests/it/demo.rs`). Offline: path dependencies only.
+throwaway Git repository (`tests/it/demo.rs`). Offline: path dependencies only,
+plus the npm packages of `portal`, installed once by `just portal-tools`.
 
 | Project | Shows |
 |---|---|
 | `rust/parking` | A clean Rust app: every check green, then the ADR lifecycle (status moved without a commit, a retired record leaving a dangling reference, `adr retired`). |
 | `rust/stock` | A working app whose core depends on its storage adapter: `arch rust` exits 1; with a broken manifest, 2. |
+| `portal` | A React portal's module map: clean, then a feature importing another one; `arch typescript` drives the project's own dependency-cruiser. |
 | `editorial` | Document budgets: advisory by default, failing under `--strict`; a broken index link. |
 | `config-typo` | A mistyped `paula.toml` key and the diagnostic it gets. |
 

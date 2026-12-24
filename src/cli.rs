@@ -45,7 +45,7 @@ pub enum Command {
     /// Architecture decision records: status lines, budget, dangling references.
     #[command(subcommand)]
     Adr(adr::Command),
-    /// The hexagonal dependency rule: the core reaches no infrastructure, no adapter.
+    /// Which way dependencies point: a hexagonal Rust core, a portal's module map.
     #[command(subcommand)]
     Arch(arch::Command),
     /// The living documents: PRD, PLAN, experience contracts.

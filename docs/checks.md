@@ -241,3 +241,89 @@ shape of the port.
 
 Move the queries to a package of their own that implements a port of the core, and drop the
 driver from the web package. A small binary package depends on both and wires them.
+
+## No cross feature
+
+`paula arch typescript` reads the imports of a portal laid out as
+`src/{ui,layouts,core,features,pages}`, type-only ones included. It fails when a file
+under `features/<a>/` imports one under `features/<b>/`.
+
+Deleting a feature is deleting its directory. An import between two features ends that,
+and the first one is followed by the one that closes the cycle.
+
+### Example
+
+`src/features/billing/logic/who.ts` imports `../../users/api` to show who is signed in.
+
+### Fix
+
+Let each feature fetch what it shows: the query cache already shares the response. Move
+what is not business knowledge down, to `ui/` or `core/`. A screen that shows both
+features is a page, which may import both.
+
+## UI imports no feature
+
+`paula arch typescript` fails when a file under `src/ui/` imports a feature or a page.
+
+`ui/` is the design system: visual, with no business knowledge. A button that knows about
+invoices can only be used where invoices are.
+
+### Example
+
+`src/ui/invoice-count.tsx` calls `listInvoices` from `features/billing/api`.
+
+### Fix
+
+Pass the data in as props, or move the component to the `components/` of the feature it
+knows about.
+
+## Core imports no feature
+
+`paula arch typescript` fails when a file under `src/core/` imports a feature or a page.
+
+`core/` is what every feature consumes: session, locale, transport. When it imports one
+feature, all the others depend on that feature through it.
+
+### Example
+
+`src/core/user.ts` reads the current user from `features/users/api`.
+
+### Fix
+
+If every feature needs it, it belongs to `core/`: move it there and let the feature import
+it. If one feature needs it, it stays in that feature.
+
+## Generated client in feature api
+
+`paula arch typescript` fails when a file imports `src/api/generated/` from outside a
+feature's `api/`, `core/` or `config/`. A type-only import counts.
+
+A feature's `api/` is its one boundary with the backend. When components import the
+generated client directly, a change of contract reaches every screen.
+
+### Example
+
+`src/features/billing/components/total.ts` has
+`import type { Invoice } from '@/api/generated/types.gen'`.
+
+### Fix
+
+Re-export what the feature uses from its `api/`, types included, and import it from there:
+`export type { Invoice } from '@/api/generated/types.gen'`.
+
+## Local import resolves
+
+`paula arch typescript` fails on an import starting with `.`, `@/` or `~/` that leads to
+no file.
+
+An import the check cannot resolve is one it cannot judge: a green over it would have
+checked nothing.
+
+### Example
+
+`import { Button } from '@/ui/button'`, with no `@/*` alias in `tsconfig.json`.
+
+### Fix
+
+Declare the alias under `compilerOptions.paths` in the module's `tsconfig.json`, where
+Vite's own alias is not visible. For a generated file, generate it before the check.

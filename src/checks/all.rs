@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::config::{self, Config, Lang};
+use crate::config::{self, Config, Module};
 use crate::report::{Report, exit};
 
 use super::{adr, arch, config as declaration, docs, prd};
@@ -34,19 +34,33 @@ fn reports(root: &Path, config: &Config, strict: bool) -> Vec<(&'static str, Rep
         strict,
         format: true,
     };
-    let rust = arch::Command::Rust;
+    let (rust, typescript) = (arch::Command::Rust, arch::Command::TypeScript);
     vec![
         (declaration.name(), declaration::run(root, &declaration)),
         (adr.name(), adr::run(root, &adr)),
         (docs.name(), docs::run(root, &docs)),
-        // Asked for by name, these two fail when their subject is missing.
+        // Asked for by name, these fail when their subject is missing.
         (
             prd.name(),
             absent_prd(root, &config.docs.dir).map_or_else(|| prd::run(root, &prd), idle),
         ),
         (
             rust.name(),
-            no_core(config, Lang::Rust).map_or_else(|| arch::run(root, &rust), idle),
+            none(
+                config,
+                |m| m.hexagonal.is_some(),
+                "no Rust module declares a core",
+            )
+            .map_or_else(|| arch::run(root, &rust), idle),
+        ),
+        (
+            typescript.name(),
+            none(
+                config,
+                arch::typescript::declares,
+                "no TypeScript module declares a layout",
+            )
+            .map_or_else(|| arch::run(root, &typescript), idle),
         ),
     ]
 }
@@ -65,12 +79,9 @@ fn absent_prd(root: &Path, docs: &Path) -> Option<String> {
     (absent("PRD.md") && absent("prd")).then(|| format!("no {}/PRD.md", docs.display()))
 }
 
-fn no_core(config: &Config, lang: Lang) -> Option<String> {
-    let declared = config
-        .modules
-        .iter()
-        .any(|m| m.lang == lang && m.hexagonal.is_some());
-    (!declared).then(|| "no Rust module declares a core".to_owned())
+/// `why` when no module gives the check something to verify.
+fn none(config: &Config, declares: impl Fn(&Module) -> bool, why: &str) -> Option<String> {
+    (!config.modules.iter().any(declares)).then(|| why.to_owned())
 }
 
 /// The reports one after the other, then the verdict on all of them.

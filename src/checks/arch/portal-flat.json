@@ -1,0 +1,39 @@
+{
+  "forbidden": [
+    {
+      "name": "no-cross-feature",
+      "severity": "error",
+      "from": { "path": "^src/features/([^/]+)/" },
+      "to": { "path": "^src/features/", "pathNot": "^src/features/$1/" }
+    },
+    {
+      "name": "ui-imports-no-feature",
+      "severity": "error",
+      "from": { "path": "^src/ui/" },
+      "to": { "path": "^src/(features|pages)/" }
+    },
+    {
+      "name": "core-imports-no-feature",
+      "severity": "error",
+      "from": { "path": "^src/core/" },
+      "to": { "path": "^src/(features|pages)/" }
+    },
+    {
+      "name": "generated-client-in-feature-api",
+      "severity": "error",
+      "from": { "pathNot": "^src/(features/[^/]+/api|core|config|api/generated)/" },
+      "to": { "path": "^src/api/generated/" }
+    },
+    {
+      "name": "local-import-resolves",
+      "severity": "error",
+      "from": {},
+      "to": { "couldNotResolve": true, "path": "^(\\.|@/|~/)" }
+    }
+  ],
+  "options": {
+    "doNotFollow": { "path": "node_modules" },
+    "tsPreCompilationDeps": true,
+    "tsConfig": { "fileName": "tsconfig.json" }
+  }
+}

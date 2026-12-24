@@ -1,4 +1,4 @@
-//! The one way paula runs another program (today: cargo): captured output, never a
+//! The one way paula runs another program (cargo, dependency-cruiser): captured output, never a
 //! shell.
 
 use std::ffi::OsStr;
@@ -16,16 +16,24 @@ pub struct Finished {
 
 /// Runs `program` in `cwd`. `Err` only when it could not start (not installed, `cwd`
 /// unreadable).
-pub fn run<S: AsRef<OsStr>>(program: &str, args: &[S], cwd: &Path) -> io::Result<Finished> {
+pub fn run<S: AsRef<OsStr>>(
+    program: impl AsRef<OsStr>,
+    args: &[S],
+    cwd: &Path,
+) -> io::Result<Finished> {
     let args: Vec<&OsStr> = args.iter().map(AsRef::as_ref).collect();
-    tracing::debug!(program, ?args, cwd = %cwd.display(), "starting");
+    let program = program.as_ref();
+    tracing::debug!(?program, ?args, cwd = %cwd.display(), "starting");
     let started = Instant::now();
     let out = Command::new(program)
         .args(&args)
         .current_dir(cwd)
+        // The output is read, not shown: a CI that forces color would hide it in escapes.
+        .env("NO_COLOR", "1")
+        .env_remove("FORCE_COLOR")
         .output()?;
     tracing::debug!(
-        program,
+        ?program,
         status = %out.status,
         elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         "finished"

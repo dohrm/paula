@@ -4,6 +4,8 @@
 times each (guildhall, branch `bench/first-slice`). The ADR and PRD contracts of the previous plan are delivered
 ([command reference](../README.md#commands)). Phase 2 is done: `paula check`,
 `paula explain` and `--json` on both. An export of the document schemas waits for a user.
+Phase 3 is under way: `paula arch typescript` covers the portal's module map, and every
+Node check in Guildhall's `just check` now has its port. The Rust rules remain.
 
 **Goal** — A coding agent stops reading the rules a command can verify. It meets a rule
 when paula fails, with the why and the fix. Guildhall, a real product built by an
