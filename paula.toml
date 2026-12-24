@@ -4,7 +4,8 @@ version = 1
 [adr]
 # Test fixtures cite records that exist only inside their temp repositories; each
 # demo project is its own repository, so its ADR numbers are not paula's.
-reference-exclude = ["tests/", "demo/", "src/checks/adr/references/tests.rs"]
+# docs/checks.md quotes made-up records in its examples.
+reference-exclude = ["tests/", "demo/", "src/checks/adr/references/tests.rs", "docs/checks.md"]
 
 [[module]]
 path = "."

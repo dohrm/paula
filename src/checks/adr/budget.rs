@@ -8,6 +8,7 @@ use regex::Regex;
 use super::corpus::{Corpus, Record};
 use super::{CHECK, pattern};
 use crate::report::{Report, see};
+use crate::rules::Rule;
 
 static HEADING: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^##[^#].*$"));
 
@@ -65,7 +66,7 @@ pub(super) fn report_budget(
         };
         report.warn(&format!(
             "\nSize and sections: {}{advisory}{}",
-            see("adr-budget"),
+            see(Rule::AdrBudget),
             corpus.budget_note()
         ));
     }

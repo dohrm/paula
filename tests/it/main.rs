@@ -5,6 +5,7 @@ mod check_all;
 mod config_check;
 mod demo;
 mod docs_check;
+mod explain;
 mod fixture;
 mod missing_root;
 mod prd;

@@ -216,7 +216,7 @@ fn fails_when_one_package_declares_a_web_framework_and_a_database_driver() {
             &err,
             "ws: adapter depends on both axum (web) and sqlx (database)",
         );
-        assert_contains(&err, "docs/checks.md");
+        assert_contains(&err, "paula explain web-and-database-apart");
         assert!(!out.contains("no infrastructure crate"), "{name}: {out}");
     }
 }

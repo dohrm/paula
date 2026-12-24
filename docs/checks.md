@@ -1,7 +1,9 @@
 # Why each check exists
 
-paula's messages point here. Each section is the reason behind one rule, so a
-red check can be fixed — or argued with — without reading the code.
+Each section is one rule: why it exists, an example, the fix. A red check can then be
+fixed, or argued with, without reading the code. paula's messages name the rule, and
+`paula explain <rule>` prints its section from the binary; the rule is the section's
+heading, lowercase and hyphenated.
 
 ## ADR lifecycle
 
@@ -14,6 +16,17 @@ argue and write one, but declaring it settled is a human's act, and a commit is
 the one signal an agent does not produce on its own. Amending an accepted
 record's prose stays green; so does moving a status back to `Proposed`, since
 withdrawing a claim is not making one.
+
+### Example
+
+An agent writes `docs/adr/0007-queue.md` with `- **Status**: Accepted`, and nobody has
+committed it: red. The same file with `- **Status**: Proposed` is green.
+
+### Fix
+
+Put the status back to `Proposed` and leave the decision to a human, who accepts the
+record by changing its status line and committing it. An unknown status becomes one the
+message lists. Never commit an acceptance on the human's behalf to turn the check green.
 
 ## ADR format
 
@@ -32,6 +45,24 @@ establish this maximum. Fetch full history first. Without a commit only
 local names are available. Other branches, clones and former directory
 names are outside this guarantee.
 
+### Example
+
+```markdown
+# ADR-0007: Queue outgoing mail
+
+- **Status**: Proposed
+- **Date**: 2026-01-31
+```
+
+This header is green in `docs/adr/0007-queue-outgoing-mail.md`, followed by the four
+sections. The title `# Queue outgoing mail` is red.
+
+### Fix
+
+Start from `paula adr new <title>`, or compare the record with `paula adr template`, then
+fill each section with prose. For a duplicate number, renumber the newer record, its
+title included.
+
 ## ADR budget
 
 A record over the word ceiling (`adr.unit-ceiling`, 600 by default) or with a
@@ -42,6 +73,17 @@ A decision log nobody reads decides nothing. Past the ceiling a record usually
 holds two decisions or describes the thing instead of why it was chosen; an
 invented section is an overflow valve. Split the record or move the
 description out — never compress the reasoning.
+
+### Example
+
+An 850-word record that chooses a database, then lists every column of its schema: the
+choice belongs there, the columns do not. `## Rollout plan` is an invented section.
+
+### Fix
+
+Two decisions become two records. A schema goes to the data model, screen behavior to the
+experience contract, sequencing to the plan. An amendment is a dated note under the
+section it corrects.
 
 ## Dangling references
 
@@ -54,6 +96,16 @@ protects instead. Another repository's record is qualified
 (`shared ADR-NNNN`); a path that is not a reference goes in
 `adr.reference-exclude`.
 
+### Example
+
+`// see ADR-0012` in a source file, after `0012-*.md` was deleted.
+
+### Fix
+
+Read the old record with `paula adr retired 0012`, then replace the reference with the
+invariant it protected (`// one writer at a time: the file has no lock`), or point to the
+record that took over.
+
 ## Document structure
 
 `paula docs check` fails on facts: an index link to a unit that does not exist,
@@ -63,6 +115,16 @@ behavior section, a contract reference that does not resolve.
 A document that must grow is a directory of units plus a compacted index. The
 index is the only way in: a unit it does not carry is invisible, and a link it
 carries to nothing is a promise the repository does not keep.
+
+### Example
+
+`docs/plan/02-search.md` exists and `docs/PLAN.md` never links to it: red.
+
+### Fix
+
+Add the missing unit's line to the index, or remove the link whose unit is gone. For an
+experience contract, supply the field or the section the message names, and correct a
+reference that does not resolve.
 
 ## PRD format
 
@@ -91,6 +153,19 @@ author. Resolve stale references and split inline units before appending.
 The inline capability count participates in split warnings under
 `prd check --format`. The legacy `docs check` uses the line threshold only.
 
+### Example
+
+```markdown
+| [01](./prd/01-seats.md) | Seats | Book a place | In progress | US-01–03 |
+```
+
+This row is red when `prd/01-seats.md` defines only US-01 and US-02.
+
+### Fix
+
+Make the index and the capability agree: same ID, same name, same stories. See the
+expected shape with `paula prd schema` and `paula prd template capability`.
+
 ## Document budgets
 
 An index over one screen, a unit over its ceiling, a single-file PRD or PLAN
@@ -102,12 +177,21 @@ Growth should add a file, never lengthen an existing one. An index past a
 screen is storing facts that belong in a unit; an oversized unit is two units,
 or carries a description that belongs to another document.
 
+### Example
+
+`docs/PLAN.md` holds seven `## Phase` headings in one file: past the split threshold.
+
+### Fix
+
+Move each phase or capability to its own file and keep one line for it in the index. Merge
+a `(continued)` section into a unit of its own. Raise a budget in `paula.toml` only when
+the document is right and the default is wrong for this repository.
+
 ## Hexagonal boundaries
 
 `paula arch rust` fails when a declared core package reaches a forbidden
-infrastructure crate or a non-core workspace member, when an exception matches
-nothing, and when one package outside the core declares both a web framework and a
-database driver.
+infrastructure crate or a non-core workspace member, and when an exception matches
+nothing.
 
 Dependencies point inward, so the domain survives a change of database,
 framework or transport. Each core package is resolved alone, so a feature an
@@ -120,6 +204,28 @@ neither the core nor `openapi` alone does. The check resolves the package withou
 its wire features, with them alone, then with everything on, and fails on what
 only the last one reaches.
 
+Known limit ([#4](https://github.com/dohrm/paula/issues/4)): under Cargo's resolver 2,
+when a mix of features changes a package used both by the core and by a build script,
+the check can miss a crate added to the build script only, or report a path that does
+not exist.
+
+### Example
+
+`domain` depends on `sqlx` to derive `FromRow` on an entity: `domain reaches sqlx`.
+
+### Fix
+
+Declare a trait in the core that says what it needs, implement it in an adapter package
+that depends on the crate, and map between the row and the entity there. Read the path in
+the message: the crate may come in through a dependency's default features. A stale
+exception is deleted from `paula.toml`. An exception for a real hole needs a `reason`, and
+is a human's call.
+
+## Web and database apart
+
+`paula arch rust` fails when one package outside the core declares both a web framework
+and a database driver.
+
 A package that has both can write its SQL inside a request handler while the core
 stays clean. Once split, the query has to cross a port of the core. Only what the
 package's own code can call counts: its direct dependencies, optional ones included,
@@ -127,7 +233,11 @@ but neither build nor dev ones. The package that wires the adapters reaches both
 through them, so it passes. This rule has no exception, and it does not judge the
 shape of the port.
 
-Known limit ([#4](https://github.com/dohrm/paula/issues/4)): under Cargo's resolver 2,
-when a mix of features changes a package used both by the core and by a build script,
-the check can miss a crate added to the build script only, or report a path that does
-not exist.
+### Example
+
+`api` declares `axum` and `sqlx`, and a handler runs `sqlx::query(..)` itself.
+
+### Fix
+
+Move the queries to a package of their own that implements a port of the core, and drop the
+driver from the web package. A small binary package depends on both and wires them.
