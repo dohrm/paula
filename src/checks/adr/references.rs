@@ -18,7 +18,7 @@ use std::io;
 
 use super::{AdrError, CHECK, Corpus, locate, pattern};
 use crate::config;
-use crate::report::{Report, see};
+use crate::report::{Level, Report, see};
 use crate::rules::Rule;
 use crate::support::git::{self, Discovered};
 
@@ -297,6 +297,10 @@ pub(super) fn report(corpus: &Corpus, found: &[String], strict: bool, report: &m
         found.len(),
         corpus.shown
     ));
+    for reference in found {
+        let message = format!("{reference}: no such record in {}/.", corpus.shown);
+        report.find(Rule::DanglingReferences, Level::advisory(strict), message);
+    }
     for reference in found.iter().take(SHOWN) {
         report.warn(&format!("  {reference}"));
     }

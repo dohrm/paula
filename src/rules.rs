@@ -46,6 +46,14 @@ impl Rule {
     pub fn text(self) -> String {
         markdown::section(DOC, self.title())
     }
+
+    /// The three parts of [`Self::text`]: the why, the example, the fix.
+    pub fn parts(self) -> [String; 3] {
+        let text = self.text();
+        let (why, rest) = text.split_once("\n### Example\n").unwrap_or((&text, ""));
+        let (example, fix) = rest.split_once("\n### Fix\n").unwrap_or((rest, ""));
+        [why, example, fix].map(|part| part.trim().to_owned())
+    }
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ use regex::Regex;
 
 use super::corpus::{Corpus, Record};
 use super::{CHECK, pattern};
-use crate::report::{Report, see};
+use crate::report::{Level, Report, see};
 use crate::rules::Rule;
 
 static HEADING: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^##[^#].*$"));
@@ -33,6 +33,7 @@ pub(super) fn report_budget(
     strict: bool,
     report: &mut Report,
 ) -> usize {
+    let level = Level::advisory(strict);
     let label = if strict { "error" } else { "warning" };
     let label = format!("{CHECK} {label}");
     let oversized: Vec<_> = names
@@ -47,6 +48,15 @@ pub(super) fn report_budget(
         .collect();
     if !oversized.is_empty() {
         report_oversized(corpus, &oversized, &label, report);
+        let ceiling = corpus.ceiling().unwrap_or_default();
+        for (name, record) in &oversized {
+            let message = format!(
+                "{}: {} words, over the {ceiling}-word ceiling.",
+                corpus.shown(name),
+                record.words
+            );
+            report.find(Rule::AdrBudget, level, message);
+        }
     }
     if !invented.is_empty() {
         report.warn(&format!("{label}: section(s) outside the canonical set:"));
@@ -54,6 +64,12 @@ pub(super) fn report_budget(
             let headings: Vec<String> =
                 record.invented.iter().map(|h| format!("\"{h}\"")).collect();
             report.warn(&format!("  {name} — {}", headings.join(", ")));
+            let message = format!(
+                "{}: section(s) outside the canonical set: {}.",
+                corpus.shown(name),
+                headings.join(", ")
+            );
+            report.find(Rule::AdrBudget, level, message);
         }
         report.warn(INVENTED_ADVICE);
     }

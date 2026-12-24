@@ -13,3 +13,4 @@ lang = "rust"
 
 [module.hexagonal]
 core = ["paula"]
+wire-features = ["json"]

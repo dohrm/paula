@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use clap::Subcommand;
 
 use crate::config::{self, Budget, ConfigError, DocBudgets, DocDefaults, Docs, DocsDefaults};
-use crate::report::{Report, exit, see};
+use crate::report::{Finding, Level, Report, exit, see};
 use crate::rules::Rule;
 use crate::support::markdown;
 use crate::support::paths::{is_dir, normalize, parent};
@@ -102,7 +102,7 @@ fn check(root: &Path, strict: bool) -> Result<Report, DocsError> {
     }
     experience::check(&root_dir, &dir, &builtin.experience, &mut found.problems)?;
     let read = check_continued(&root_dir, &dir, &mut found.warnings)?;
-    let mut report = render(&docs, &found, strict, NAME);
+    let mut report = render(&docs, found, strict, NAME);
     if read == 0 && report.exit == exit::CLEAN {
         report.idle = Some(format!("no document in {}/", docs.dir.display()));
     }
@@ -322,7 +322,7 @@ pub(super) fn prd_report(
             ),
         });
     }
-    Ok(render(docs, &found, strict, "prd check"))
+    Ok(render(docs, found, strict, "prd check"))
 }
 
 /// Every budget the repository declared, in `paula.toml` key spelling.
@@ -538,7 +538,37 @@ fn words(text: &str) -> usize {
 
 // ------------------------------------------------------------------- report
 
-fn render(docs: &Docs, found: &Findings, strict: bool, name: &str) -> Report {
+fn render(docs: &Docs, found: Findings, strict: bool, name: &str) -> Report {
+    Report {
+        findings: findings(&found, strict, name),
+        ..text(docs, &found, strict, name)
+    }
+}
+
+/// The rule a structural problem breaks: `prd check` has its own.
+fn structure(name: &str) -> Rule {
+    if name == NAME {
+        Rule::DocumentStructure
+    } else {
+        Rule::PrdFormat
+    }
+}
+
+fn findings(found: &Findings, strict: bool, name: &str) -> Vec<Finding> {
+    let problems = found.problems.iter().map(|message| Finding {
+        rule: Some(structure(name)),
+        level: Level::Error,
+        message: message.clone(),
+    });
+    let warnings = found.warnings.iter().map(|w| Finding {
+        rule: Some(Rule::DocumentBudgets),
+        level: Level::advisory(strict),
+        message: format!("{}: {}: {}", w.file.display(), w.kind.title(), w.detail),
+    });
+    problems.chain(warnings).collect()
+}
+
+fn text(docs: &Docs, found: &Findings, strict: bool, name: &str) -> Report {
     // A budget this repository moved is stated, not applied silently — a gate nobody
     // can see the thresholds of is a gate nobody trusts.
     let mut overridden = overrides(docs);
@@ -595,21 +625,16 @@ fn problems_text(problems: &[String], name: &str) -> String {
     out.push_str(&format!(
         "\n{name}: {} structural problem(s) — {}\n",
         problems.len(),
-        see(if name == NAME {
-            Rule::DocumentStructure
-        } else {
-            Rule::PrdFormat
-        })
+        see(structure(name))
     ));
     out
 }
 
 fn failed(stderr: String) -> Report {
     Report {
-        out: String::new(),
         err: stderr,
         exit: exit::VIOLATION,
-        idle: None,
+        ..Report::default()
     }
 }
 

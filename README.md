@@ -68,8 +68,8 @@ dirs, budgets, ADR statuses, forbidden crates — lives in
 | Command | Status |
 |---|---|
 | `paula config check` | available |
-| `paula check [--strict]` | every check below the repository gives something to verify, ADR and PRD formats included, with one verdict |
-| `paula explain [<rule>]` | why a rule exists, an example and the fix; the list of rules without one |
+| `paula check [--strict] [--json]` | every check below the repository gives something to verify, ADR and PRD formats included, with one verdict |
+| `paula explain [<rule>] [--json]` | why a rule exists, an example and the fix; the list of rules without one |
 | `paula adr check [--strict] [--format]` | available, ported from claude-rules `adr-check.mjs` |
 | `paula adr schema`, `paula prd schema` | show the effective document contracts |
 | `paula adr template`, `paula prd template [index\|capability]` | export a Markdown skeleton |
@@ -92,6 +92,46 @@ exception that matches nothing fails, so a hole never outlives its cause. No suc
 module declared fails too: a green that checked nothing is a lie.
 
 Each V0 port uses the claude-rules script as its oracle: same fixtures, same verdict.
+
+## JSON output
+
+`paula check --json` and `paula explain --json` write one JSON document to stdout, with
+the same exit code as the text. `version` changes when a field is removed or changes
+meaning; a new field does not change it, so ignore the ones you do not know.
+
+```json
+{
+  "version": 1,
+  "exit": 1,
+  "findings": [],
+  "checks": [
+    {
+      "name": "arch rust",
+      "status": "failed",
+      "reason": null,
+      "findings": [
+        {
+          "rule": "hexagonal-boundaries",
+          "level": "error",
+          "message": ".: app reaches sqlx, an infrastructure crate: app → sqlx (a database driver)"
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `status`: `passed`, `failed`, `cannot-answer` or `nothing-to-verify`, whose `reason`
+  says why.
+- `level`: `error` or `warning`; `--strict` turns every warning into an error.
+- `rule`: what `paula explain` takes, or `null` when the check stopped before a rule.
+- The top-level `findings` hold what stopped the whole run, an invalid `paula.toml` for
+  example; `checks` is then empty.
+
+`paula explain [<rule>] --json` writes `{ "version": 1, "rules": [..] }`, each rule with
+its `rule`, `title`, `why`, `example` and `fix`. A mistyped argument is still reported as
+text on stderr, with exit 2. `cargo install --no-default-features` builds paula without
+`--json` and without `serde_json`.
 
 ## Authoring decisions and requirements
 

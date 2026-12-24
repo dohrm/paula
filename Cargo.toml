@@ -6,6 +6,11 @@ description = "Deterministic architecture checks: ADRs, living docs, hexagonal b
 repository = "https://github.com/dohrm/paula"
 license = "AGPL-3.0-only"
 
+[features]
+default = ["json"]
+# `--json`, the only code that sees serde_json: a wire feature for `paula arch rust`.
+json = ["dep:serde_json"]
+
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 gix = { version = "0.91", default-features = false, features = ["index", "sha1"] }
@@ -17,3 +22,4 @@ thiserror = "2.0.21"
 toml = "1.2.3"
 tracing = { version = "0.1.45", default-features = false, features = ["std", "attributes"] }
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "env-filter", "std"] }
+serde_json = { version = "1.0.157", optional = true }

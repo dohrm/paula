@@ -77,10 +77,11 @@ fn no_core(config: &Config, lang: Lang) -> Option<String> {
 fn merge(reports: Vec<(&'static str, Report)>) -> Report {
     let mut merged = Report::default();
     let (mut passed, mut failed, mut silent, mut idle) = (0_usize, vec![], vec![], vec![]);
-    for (name, report) in reports {
+    for (name, report) in &reports {
+        let name = *name;
         merged.out.push_str(&report.out);
         merged.err.push_str(&report.err);
-        match (report.exit, report.idle) {
+        match (report.exit, &report.idle) {
             (exit::CLEAN, Some(why)) => idle.push(format!("{name} ({why})")),
             (exit::CLEAN, None) => passed += 1,
             (exit::VIOLATION, _) => failed.push(name),
@@ -111,5 +112,6 @@ fn merge(reports: Vec<(&'static str, Report)>) -> Report {
     } else {
         merged.warn(&verdict);
     }
+    merged.checks = reports;
     merged
 }

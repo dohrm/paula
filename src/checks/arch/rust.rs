@@ -16,13 +16,12 @@
 //! `serde_json`, which paula forbids in its own core.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::{self, ConfigError, Exception, Forbidden, Hexagonal, Lang, Module};
-use crate::report::{Report, exit, see};
+use crate::report::{Level, Report, exit, see};
 use crate::rules::Rule;
 use crate::support::paths::normalize;
 use crate::support::process;
@@ -146,7 +145,7 @@ pub fn run(root: &Path) -> Report {
         Ok(modules) => {
             let mut report = Report::default();
             for m in &modules {
-                render_module(m, &mut report.out, &mut report.err);
+                render_module(m, &mut report);
             }
             let failed = modules.iter().filter(|m| !m.clean()).count();
             if failed == 0 {
@@ -164,39 +163,57 @@ pub fn run(root: &Path) -> Report {
     }
 }
 
-fn render_module(m: &ModuleReport, out: &mut String, err: &mut String) {
+fn render_module(m: &ModuleReport, report: &mut Report) {
     let module = m.path.display();
     for (hit, reason) in &m.tolerated {
-        let _ = writeln!(
-            out,
+        report.say(&format!(
             "{PREFIX}: {module}: tolerated: {} reaches {}: {} (reason: {reason})",
             hit.core,
             hit.dep,
             hit.path.join(" → ")
-        );
+        ));
     }
     if !m.violations.is_empty() {
-        render_violations(m, err);
+        report.warn(&format!(
+            "{PREFIX}: {module}: the core depends on what it must not (dependencies point \
+             inward, so the domain survives a change of database, framework or transport):"
+        ));
+    }
+    let core = Rule::HexagonalBoundaries;
+    for hit in &m.violations {
+        let what = describe(m, hit);
+        report.warn(&format!("  - {what}"));
+        report.find(core, Level::Error, format!("{module}: {what}"));
     }
     for e in &m.stale {
-        let _ = writeln!(
-            err,
-            "{PREFIX}: {module}: stale exception {} -> {}: no core package reaches that \
-             forbidden crate; remove it from {}",
+        let what = format!(
+            "{module}: stale exception {} -> {}: no core package reaches that forbidden \
+             crate; remove it from {}",
             e.from,
             e.to,
             config::FILE_NAME
         );
+        report.warn(&format!("{PREFIX}: {what}"));
+        report.find(core, Level::Error, what);
     }
     if !m.violations.is_empty() || !m.stale.is_empty() {
-        let _ = writeln!(
-            err,
+        report.warn(&format!(
             "{PREFIX}: {module}: why and how to fix it: {}",
-            see(Rule::HexagonalBoundaries)
-        );
+            see(core)
+        ));
     }
     for p in &m.merged {
-        render_merged(m, p, err);
+        let apart = Rule::WebAndDatabaseApart;
+        let what = format!(
+            "{module}: {} depends on both {} (web) and {} (database), so a query can sit in \
+             a request handler; move the queries to a package of their own, behind a port of \
+             the core",
+            p.package,
+            p.web.join(", "),
+            p.database.join(", ")
+        );
+        report.warn(&format!("{PREFIX}: {what} — {}", see(apart)));
+        report.find(apart, Level::Error, what);
     }
     if m.clean() {
         let off = if m.wire.is_empty() {
@@ -204,55 +221,28 @@ fn render_module(m: &ModuleReport, out: &mut String, err: &mut String) {
         } else {
             format!(", wire features {} off", m.wire.join(", "))
         };
-        let _ = writeln!(
-            out,
+        report.say(&format!(
             "{PREFIX}: {module}: core {} — no infrastructure crate, no adapter member{off}",
             m.core.join(", ")
-        );
+        ));
     }
 }
 
-fn render_merged(m: &ModuleReport, p: &Merged, err: &mut String) {
-    let _ = writeln!(
-        err,
-        "{PREFIX}: {}: {} depends on both {} (web) and {} (database), so a query can sit in \
-         a request handler; move the queries to a package of their own, behind a port of \
-         the core — {}",
-        m.path.display(),
-        p.package,
-        p.web.join(", "),
-        p.database.join(", "),
-        see(Rule::WebAndDatabaseApart)
-    );
-}
-
-/// The violation block: one line per forbidden crate or adapter reached, with why.
-fn render_violations(m: &ModuleReport, err: &mut String) {
-    let module = m.path.display();
-    let _ = writeln!(
-        err,
-        "{PREFIX}: {module}: the core depends on what it must not (dependencies point \
-         inward, so the domain survives a change of database, framework or transport):"
-    );
-    for hit in &m.violations {
-        let why = match hit.kind {
-            Kind::Infrastructure => "an infrastructure crate",
-            Kind::Adapter => "a non-core workspace member (an adapter)",
-        };
-        let mut path = hit.path.join(" → ");
-        if hit.mixed {
-            path.push_str(" (only when a wire feature and another one are both on)");
-        }
-        let because = match (hit.kind, m.reasons.get(&hit.dep)) {
-            (Kind::Infrastructure, Some(reason)) => format!(" ({reason})"),
-            (Kind::Infrastructure, None) | (Kind::Adapter, _) => String::new(),
-        };
-        let _ = writeln!(
-            err,
-            "  - {} reaches {}, {why}: {path}{because}",
-            hit.core, hit.dep
-        );
+/// The forbidden crate or adapter reached, by which path, with why.
+fn describe(m: &ModuleReport, hit: &Hit) -> String {
+    let why = match hit.kind {
+        Kind::Infrastructure => "an infrastructure crate",
+        Kind::Adapter => "a non-core workspace member (an adapter)",
+    };
+    let mut path = hit.path.join(" → ");
+    if hit.mixed {
+        path.push_str(" (only when a wire feature and another one are both on)");
     }
+    let because = match (hit.kind, m.reasons.get(&hit.dep)) {
+        (Kind::Infrastructure, Some(reason)) => format!(" ({reason})"),
+        (Kind::Infrastructure, None) | (Kind::Adapter, _) => String::new(),
+    };
+    format!("{} reaches {}, {why}: {path}{because}", hit.core, hit.dep)
 }
 
 /// Checks every Rust module of `root/paula.toml` that declares a hexagonal core.
