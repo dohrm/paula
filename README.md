@@ -84,6 +84,7 @@ dirs, budgets, ADR statuses, forbidden crates — lives in
 | `paula adr retired [NNNN]` | available: records deleted from the corpus, read from git history |
 | `paula docs check [--strict]` | available, ported from `docs-check.mjs` + `experience-check.mjs` |
 | `paula arch rust` | available, ported from `hexagonal-check.mjs` |
+| `paula rust check` | what clippy does not check in a Rust module's source: test layout, `skip_all`, no catch-all error |
 | `paula arch typescript` | available, ported from `dependency-cruiser.cjs` and `local-bin.sh` |
 
 `paula arch rust` resolves each `core` package of a `lang = "rust"` module with a
@@ -96,6 +97,10 @@ the core declares both a web framework and a database driver. An `exception` tol
 `from` core package → `to` forbidden crate edge and is printed with its reason; an
 exception that matches nothing fails, so a hole never outlives its cause. No such
 module declared fails too: a green that checked nothing is a lie.
+
+`paula rust check` parses the source of every package of each `lang = "rust"` module,
+nothing to declare. Hidden directories, `target`, `node_modules` and nested packages
+that are not members are left out. A file that does not parse exits 2.
 
 `paula arch typescript` checks the imports of each `lang = "typescript"` module that
 declares `layout = "portal-flat"`. It runs the project's own dependency-cruiser, found in

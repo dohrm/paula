@@ -12,5 +12,6 @@ mod fixture;
 mod json;
 mod missing_root;
 mod prd;
+mod rust_check;
 mod stream_order;
 mod trace;

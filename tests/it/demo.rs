@@ -120,6 +120,39 @@ fn stock() {
 }
 
 #[test]
+fn ledger() {
+    let ledger = project("rust/ledger");
+    application(&ledger, "Balance = 30");
+    check(
+        &ledger,
+        "rust check",
+        1,
+        "",
+        "src/lib.rs:12: `LedgerError::Other`",
+    );
+    println!("\nName the failure, and move the tests where they belong");
+    let lib = fs::read_to_string(ledger.path("src/lib.rs")).unwrap();
+    let (code, tests) = lib.split_once("mod tests {\n").unwrap();
+    let code = code
+        .replace("Other(String)", "Overdrawn { missing: u64 }")
+        .replace(
+            "Other(format!(\"{} short\", amount - balance))",
+            "Overdrawn { missing: amount - balance }",
+        );
+    ledger.write("src/lib.rs", &format!("{code}mod tests;\n"));
+    ledger.write("src/tests.rs", tests.trim_end().trim_end_matches('}'));
+    for name in ["deposit", "withdraw"] {
+        let from = ledger.path(&format!("tests/{name}.rs"));
+        let body = fs::read_to_string(&from).unwrap();
+        ledger.write(&format!("tests/it/{name}.rs"), &body);
+        fs::remove_file(from).unwrap();
+    }
+    ledger.write("tests/it/main.rs", "mod deposit;\nmod withdraw;\n");
+    application(&ledger, "Balance = 30");
+    check(&ledger, "rust check", 0, "1 module(s) in order", "");
+}
+
+#[test]
 fn portal() {
     let portal = project("portal");
     portal.link_portal_tools(".");

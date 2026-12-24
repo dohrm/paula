@@ -51,6 +51,7 @@ fn a_run_has_this_exact_shape() {
                 idle("prd check", "no docs/PRD.md"),
                 idle("arch rust", "no Rust module declares a core"),
                 idle("arch typescript", "no TypeScript module declares a layout"),
+                idle("rust check", "no Rust module"),
             ],
         })
     );

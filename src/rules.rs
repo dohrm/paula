@@ -24,6 +24,10 @@ pub enum Rule {
     CoreImportsNoFeature,
     GeneratedClientInFeatureApi,
     LocalImportResolves,
+    UnitTestsInTheirOwnFile,
+    OneIntegrationTestCrate,
+    InstrumentSkipsAll,
+    NoCatchAllError,
 }
 
 impl Rule {
@@ -44,6 +48,10 @@ impl Rule {
             Self::CoreImportsNoFeature => "Core imports no feature",
             Self::GeneratedClientInFeatureApi => "Generated client in feature api",
             Self::LocalImportResolves => "Local import resolves",
+            Self::UnitTestsInTheirOwnFile => "Unit tests in their own file",
+            Self::OneIntegrationTestCrate => "One integration test crate",
+            Self::InstrumentSkipsAll => "Instrument skips all",
+            Self::NoCatchAllError => "No catch-all error",
         }
     }
 

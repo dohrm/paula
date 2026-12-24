@@ -3,6 +3,8 @@
 
 use std::fmt::Display;
 
+use clap::ValueEnum;
+
 use crate::rules::Rule;
 
 /// Exit codes are part of the stable contract, shared by every command.
@@ -86,6 +88,22 @@ impl Report {
     pub fn violation(&mut self, rule: Rule, line: &str) {
         self.warn(line);
         self.find(rule, Level::Error, line);
+    }
+
+    /// A block of violations under `heading`: one line each, then where to read about each
+    /// rule once.
+    pub fn broken(&mut self, heading: &str, violations: &[(Rule, String)]) {
+        self.warn(heading);
+        for (rule, what) in violations {
+            let what = format!("{}: {what}", rule.id());
+            self.warn(&format!("  - {what}"));
+            self.find(*rule, Level::Error, what);
+        }
+        for rule in Rule::value_variants() {
+            if violations.iter().any(|(r, _)| r == rule) {
+                self.warn(&format!("  Why and how to fix it: {}", see(*rule)));
+            }
+        }
     }
 
     /// A command that stopped before a verdict: why, on stderr, and its exit code.

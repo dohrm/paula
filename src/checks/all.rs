@@ -5,10 +5,10 @@
 
 use std::path::Path;
 
-use crate::config::{self, Config, Module};
+use crate::config::{self, Config, Lang, Module};
 use crate::report::{Report, exit};
 
-use super::{adr, arch, config as declaration, docs, prd};
+use super::{adr, arch, config as declaration, docs, prd, rust as source};
 
 pub const NAME: &str = "check";
 
@@ -35,6 +35,7 @@ fn reports(root: &Path, config: &Config, strict: bool) -> Vec<(&'static str, Rep
         format: true,
     };
     let (rust, typescript) = (arch::Command::Rust, arch::Command::TypeScript);
+    let sources = source::Command::Check;
     vec![
         (declaration.name(), declaration::run(root, &declaration)),
         (adr.name(), adr::run(root, &adr)),
@@ -61,6 +62,11 @@ fn reports(root: &Path, config: &Config, strict: bool) -> Vec<(&'static str, Rep
                 "no TypeScript module declares a layout",
             )
             .map_or_else(|| arch::run(root, &typescript), idle),
+        ),
+        (
+            sources.name(),
+            none(config, |m| m.lang == Lang::Rust, "no Rust module")
+                .map_or_else(|| source::run(root, &sources), idle),
         ),
     ]
 }

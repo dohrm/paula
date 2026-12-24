@@ -327,3 +327,77 @@ checked nothing.
 
 Declare the alias under `compilerOptions.paths` in the module's `tsconfig.json`, where
 Vite's own alias is not visible. For a generated file, generate it before the check.
+
+## Unit tests in their own file
+
+`paula rust check` reads the source of every package of a `lang = "rust"` module. It fails
+on a module with a body under `#[cfg(test)]`, whatever its name, `cfg(any(test, ..))`
+included.
+
+An agent editing `foo.rs` then reads the logic without paying for its tests, finds them at
+a predictable path, and a diff keeps the two apart.
+
+### Example
+
+`src/fare.rs` ends with `#[cfg(test)] mod tests { .. }`.
+
+### Fix
+
+Leave `#[cfg(test)] mod tests;` as the last item of `src/fare.rs` and move the body to
+`src/fare/tests.rs`. `use super::*;` keeps working, private items included. For
+`src/lib.rs` the file is `src/tests.rs`.
+
+## One integration test crate
+
+`paula rust check` fails on an integration test target other than `tests/it/main.rs`,
+found on disk or declared as `[[test]]`.
+
+Cargo links every file directly under `tests/` as a separate crate. Many files multiply
+link time, and share helpers badly.
+
+### Example
+
+`tests/api.rs` and `tests/login.rs`: two crates.
+
+### Fix
+
+Move them to `tests/it/api.rs` and `tests/it/login.rs`, and declare both in
+`tests/it/main.rs`: `mod api;`, `mod login;`. Shared helpers become one more module.
+
+## Instrument skips all
+
+`paula rust check` fails on `#[instrument]` or `#[tracing::instrument]` without `skip_all`,
+behind `cfg_attr` too.
+
+By default the attribute records every argument with `Debug`. A password added to a
+signature later ends up in the logs with no change to the logging code. `skip(..)` has the
+same flaw: it lists what is known today.
+
+### Example
+
+`#[instrument(skip(pool))] async fn login(pool: &Pool, form: LoginForm)` logs the form.
+
+### Fix
+
+`#[instrument(skip_all, fields(user_id = %form.user_id))]`: name what is worth logging.
+
+## No catch-all error
+
+`paula rust check` fails on a variant `Other` holding only text, in an enum that derives
+`Error` or whose name ends with `Error`.
+
+A caller cannot match on a sentence. Once the variant exists every new failure goes there,
+and the type stops saying what can go wrong.
+
+### Example
+
+`enum StoreError { NotFound(Id), Other(String) }`, built with
+`StoreError::Other(format!("timeout after {n}s"))`.
+
+### Fix
+
+Name what failed: `Timeout { seconds: u64 }`, with the sentence in its `#[error("..")]`.
+For the error of a library, wrap the error itself with `#[from]` or `#[source]`, not its
+text.
+
+Known limit of the source rules: code produced by a macro is not seen.

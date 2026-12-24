@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use paula::checks::{adr, all, arch, config, docs, explain, prd};
+use paula::checks::{adr, all, arch, config, docs, explain, prd, rust};
 use paula::rules::Rule;
 
 /// Deterministic architecture checks: ADRs, living docs, hexagonal boundaries.
@@ -48,6 +48,9 @@ pub enum Command {
     /// Which way dependencies point: a hexagonal Rust core, a portal's module map.
     #[command(subcommand)]
     Arch(arch::Command),
+    /// Rust source conventions clippy does not check: test layout, tracing, errors.
+    #[command(subcommand)]
+    Rust(rust::Command),
     /// The living documents: PRD, PLAN, experience contracts.
     #[command(subcommand)]
     Docs(docs::Command),
@@ -65,6 +68,7 @@ impl Command {
             Self::Config(c) => c.name(),
             Self::Adr(c) => c.name(),
             Self::Arch(c) => c.name(),
+            Self::Rust(c) => c.name(),
             Self::Docs(c) => c.name(),
             Self::Prd(c) => c.name(),
         }

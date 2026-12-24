@@ -28,7 +28,11 @@ fn every_rule_named_in_a_failure_is_explained() {
              [dependencies]\nsqlx = {{ path = \"vendor/sqlx\" }}\n"
         ),
     );
-    repo.write("src/lib.rs", "");
+    repo.write(
+        "src/lib.rs",
+        "#[instrument]\nfn f() {}\nenum AppError { Other(String) }\n#[cfg(test)]\nmod tests {}\n",
+    );
+    repo.write("tests/api.rs", "");
     repo.write(
         "api/Cargo.toml",
         &format!(

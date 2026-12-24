@@ -50,7 +50,7 @@ real invariant keeps `#[allow(..., reason = "...")]`).
 - `src/support/`: what checks share — Markdown, paths, `text.rs` (lines, with the
   recognised line endings in one const), `git.rs` (git read in process
   with the `gix` crate; no `git` binary at run time; a repository git would refuse
-  as dubiously owned is refused, exit 2) and `process.rs` (the
+  as dubiously owned is refused, exit 2) and `cargo.rs` (the workspace members) and `process.rs` (the
   cargo and dependency-cruiser subprocesses).
 
 ## Test layout
