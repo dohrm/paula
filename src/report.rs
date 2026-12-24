@@ -3,6 +3,8 @@
 
 use std::fmt::Display;
 
+use crate::rules::Rule;
+
 /// Exit codes are part of the stable contract, shared by every command.
 pub mod exit {
     /// The check ran and found nothing.
@@ -14,12 +16,9 @@ pub mod exit {
     pub const CANNOT_ANSWER: u8 = 2;
 }
 
-/// Where each rule's why is written down, for a message to point at.
-const CHECKS_DOC: &str = "https://github.com/dohrm/paula/blob/main/docs/checks.md";
-
-/// The link to one section of `docs/checks.md`, by its heading anchor.
-pub fn see(anchor: &str) -> String {
-    format!("{CHECKS_DOC}#{anchor}")
+/// Where a message sends its reader for a rule's why, an example and the fix.
+pub fn see(rule: Rule) -> String {
+    format!("run `paula explain {}`", rule.id())
 }
 
 /// Lines for stdout (results) and stderr (problems, warnings), and the exit code.

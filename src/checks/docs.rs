@@ -20,6 +20,7 @@ use clap::Subcommand;
 
 use crate::config::{self, Budget, ConfigError, DocBudgets, DocDefaults, Docs, DocsDefaults};
 use crate::report::{Report, exit, see};
+use crate::rules::Rule;
 use crate::support::markdown;
 use crate::support::paths::{is_dir, normalize, parent};
 
@@ -595,9 +596,9 @@ fn problems_text(problems: &[String], name: &str) -> String {
         "\n{name}: {} structural problem(s) — {}\n",
         problems.len(),
         see(if name == NAME {
-            "document-structure"
+            Rule::DocumentStructure
         } else {
-            "prd-format"
+            Rule::PrdFormat
         })
     ));
     out
@@ -637,7 +638,7 @@ fn warnings_text(warnings: &[Warning], strict: bool, note: &str, name: &str) -> 
     };
     out.push_str(&format!(
         "\nBudgets and shapes: {}{advisory}{note}\n",
-        see("document-budgets")
+        see(Rule::DocumentBudgets)
     ));
     out
 }

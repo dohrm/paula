@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use paula::checks::{adr, all, arch, config, docs, prd};
+use paula::checks::{adr, all, arch, config, docs, explain, prd};
+use paula::rules::Rule;
 
 /// Deterministic architecture checks: ADRs, living docs, hexagonal boundaries.
 #[derive(Parser)]
@@ -24,6 +25,11 @@ pub enum Command {
         /// Fail on the warnings too.
         #[arg(long)]
         strict: bool,
+    },
+    /// Why a rule exists, an example and the fix; without a rule, the list of rules.
+    Explain {
+        #[arg(value_enum, hide_possible_values = true)]
+        rule: Option<Rule>,
     },
     /// The `paula.toml` declaration itself.
     #[command(subcommand)]
@@ -47,6 +53,7 @@ impl Command {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Check { .. } => all::NAME,
+            Self::Explain { .. } => explain::NAME,
             Self::Config(c) => c.name(),
             Self::Adr(c) => c.name(),
             Self::Arch(c) => c.name(),

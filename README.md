@@ -17,8 +17,9 @@ The stable surface is the command names, the exit codes and `paula.toml`.
 | 2 | cannot answer (unreadable input, a tool that failed) |
 
 Checks end with a verdict starting with the command name (`adr check: …`).
-Successful template exports write only Markdown to stdout.
-Why each rule exists: [docs/checks.md](docs/checks.md).
+Successful template exports and `paula explain` write only their text to stdout.
+A failure names its rule; `paula explain <rule>` prints why it exists, an example and
+the fix. All of them: [docs/checks.md](docs/checks.md).
 
 A repository someone else owns, and no `safe.directory` covers, is refused with exit 2,
 as git refuses it ("dubious ownership").
@@ -68,6 +69,7 @@ dirs, budgets, ADR statuses, forbidden crates — lives in
 |---|---|
 | `paula config check` | available |
 | `paula check [--strict]` | every check below the repository gives something to verify, ADR and PRD formats included, with one verdict |
+| `paula explain [<rule>]` | why a rule exists, an example and the fix; the list of rules without one |
 | `paula adr check [--strict] [--format]` | available, ported from claude-rules `adr-check.mjs` |
 | `paula adr schema`, `paula prd schema` | show the effective document contracts |
 | `paula adr template`, `paula prd template [index\|capability]` | export a Markdown skeleton |

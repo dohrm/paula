@@ -18,7 +18,8 @@ use std::io;
 
 use super::{AdrError, CHECK, Corpus, locate, pattern};
 use crate::config;
-use crate::report::Report;
+use crate::report::{Report, see};
+use crate::rules::Rule;
 use crate::support::git::{self, Discovered};
 
 static ADR_ID: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?-u:\b)ADR-([0-9]{4})(?-u:\b)"));
@@ -316,9 +317,10 @@ pub(super) fn report(corpus: &Corpus, found: &[String], strict: bool, report: &m
     report.warn(&format!(
         "  A deleted record lives in git history, not in the tree. State the invariant the \
          reference protects, or point to the record's new home. Another repository's record: \
-         qualify it ({}). Not a reference: add the path to adr.reference-exclude in {}.{advisory}",
+         qualify it ({}). Not a reference: add the path to adr.reference-exclude in {}. Why: {}.{advisory}",
         qualified.join(", "),
-        config::FILE_NAME
+        config::FILE_NAME,
+        see(Rule::DanglingReferences)
     ));
 }
 

@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{self, ConfigError, Exception, Forbidden, Hexagonal, Lang, Module};
 use crate::report::{Report, exit, see};
+use crate::rules::Rule;
 use crate::support::paths::normalize;
 use crate::support::process;
 
@@ -187,6 +188,13 @@ fn render_module(m: &ModuleReport, out: &mut String, err: &mut String) {
             config::FILE_NAME
         );
     }
+    if !m.violations.is_empty() || !m.stale.is_empty() {
+        let _ = writeln!(
+            err,
+            "{PREFIX}: {module}: why and how to fix it: {}",
+            see(Rule::HexagonalBoundaries)
+        );
+    }
     for p in &m.merged {
         render_merged(m, p, err);
     }
@@ -214,7 +222,7 @@ fn render_merged(m: &ModuleReport, p: &Merged, err: &mut String) {
         p.package,
         p.web.join(", "),
         p.database.join(", "),
-        see("hexagonal-boundaries")
+        see(Rule::WebAndDatabaseApart)
     );
 }
 
