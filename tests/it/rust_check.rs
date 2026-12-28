@@ -135,3 +135,52 @@ fn without_a_rust_module_it_fails() {
         run.out
     );
 }
+
+#[test]
+fn known_violations_hold_the_exact_count() {
+    let repo = workspace();
+    repo.write(
+        "paula.toml",
+        "version = 1\n[[module]]\npath = \"ws\"\nlang = \"rust\"\n\
+         [module.known-violations]\nunit-tests-in-their-own-file = 2\n",
+    );
+    repo.write("ws/app/src/a.rs", INLINE);
+    let cases = [
+        (
+            None,
+            1,
+            "1 found, 2 known in paula.toml: lower the number to 1",
+        ),
+        (Some("b"), 0, "2 known, unit-tests-in-their-own-file"),
+        (Some("c"), 1, "3 found, 2 known in paula.toml: fix what is"),
+    ];
+    for (file, code, expected) in cases {
+        if let Some(name) = file {
+            repo.write(&format!("ws/app/src/{name}.rs"), INLINE);
+        }
+        let run = run(&repo);
+        assert_eq!(run.code, Some(code), "{file:?}: {}", run.out);
+        assert!(run.out.contains(expected), "{file:?}: {}", run.out);
+        let listed = run.out.contains("ws/app/src/a.rs:2");
+        assert_eq!(listed, file == Some("c"), "{file:?}: {}", run.out);
+    }
+}
+
+#[test]
+fn a_paid_off_count_is_removed_and_other_rules_still_fail() {
+    let repo = workspace();
+    repo.write(
+        "paula.toml",
+        "version = 1\n[[module]]\npath = \"ws\"\nlang = \"rust\"\n\
+         [module.known-violations]\ninstrument-skips-all = 1\n",
+    );
+    repo.write("ws/app/src/a.rs", INLINE);
+    let run = run(&repo);
+    assert_eq!(run.code, Some(1), "{}", run.out);
+    for expected in [
+        "instrument-skips-all: 0 found, 1 known in paula.toml: remove the line",
+        "unit-tests-in-their-own-file: ws/app/src/a.rs:2",
+    ] {
+        assert!(run.stderr.contains(expected), "{}", run.out);
+    }
+}

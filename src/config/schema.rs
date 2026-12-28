@@ -1,12 +1,14 @@
 //! The shape of `paula.toml`: what each table declares and its defaults.
 
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use serde::Deserialize;
 use serde::de::{self, Deserializer, Unexpected, Visitor};
 
 use super::defaults;
+use crate::rules::Rule;
 
 #[derive(Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
@@ -143,6 +145,39 @@ pub struct Module {
     pub hexagonal: Option<Hexagonal>,
     /// Present when the module's directories follow a known map.
     pub layout: Option<Layout>,
+    /// Violations the module had when it adopted the source rules.
+    pub known_violations: Option<KnownViolations>,
+}
+
+/// How many violations of each source rule a module already holds. The count is exact:
+/// one more fails, and so does one fewer until the number follows. It only goes down.
+#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct KnownViolations {
+    unit_tests_in_their_own_file: Option<NonZeroUsize>,
+    one_integration_test_crate: Option<NonZeroUsize>,
+    instrument_skips_all: Option<NonZeroUsize>,
+    no_catch_all_error: Option<NonZeroUsize>,
+}
+
+impl KnownViolations {
+    /// The declared counts, by rule.
+    pub fn declared(&self) -> impl Iterator<Item = (Rule, usize)> {
+        [
+            (
+                Rule::UnitTestsInTheirOwnFile,
+                self.unit_tests_in_their_own_file,
+            ),
+            (
+                Rule::OneIntegrationTestCrate,
+                self.one_integration_test_crate,
+            ),
+            (Rule::InstrumentSkipsAll, self.instrument_skips_all),
+            (Rule::NoCatchAllError, self.no_catch_all_error),
+        ]
+        .into_iter()
+        .filter_map(|(rule, count)| Some((rule, count?.get())))
+    }
 }
 
 /// Languages `paula` can check. A new variant arrives with its first check.

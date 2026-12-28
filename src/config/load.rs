@@ -157,7 +157,11 @@ fn validate(config: &Config, path: &Path) -> Result<(), ConfigError> {
 fn misplaced(module: &Module) -> Option<&'static str> {
     match module.lang {
         Lang::Rust => module.layout.map(|_| "layout"),
-        Lang::TypeScript => module.hexagonal.as_ref().map(|_| "hexagonal"),
+        Lang::TypeScript => module
+            .hexagonal
+            .as_ref()
+            .map(|_| "hexagonal")
+            .or(module.known_violations.as_ref().map(|_| "known-violations")),
     }
 }
 

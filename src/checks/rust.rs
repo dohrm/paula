@@ -84,9 +84,14 @@ fn check(root: &Path) -> Result<Report, RustError> {
     let mut report = Report::default();
     let (mut checked, mut failed) = (0_usize, 0_usize);
     for module in config.modules.iter().filter(|m| m.lang == Lang::Rust) {
-        let (files, violations) = check_module(root, module)?;
+        let (files, mut violations) = check_module(root, module)?;
         checked += 1;
         let shown = module.path.display();
+        for (rule, known) in module.known_violations.iter().flat_map(|k| k.declared()) {
+            if settle(&mut violations, rule, known) {
+                report.say(&format!("{NAME}: {shown}: {known} known, {}", rule.id()));
+            }
+        }
         if violations.is_empty() {
             report.say(&format!("{NAME}: {shown}: {files} source file(s) in order"));
         } else {
@@ -107,6 +112,34 @@ fn check(root: &Path) -> Result<Report, RustError> {
         ));
     }
     Ok(report)
+}
+
+/// Holds the violations of `rule` against the declared count. True when they match: they
+/// are then dropped. Otherwise the list says which way the count is off.
+fn settle(violations: &mut Vec<(Rule, String)>, rule: Rule, known: usize) -> bool {
+    let found = violations.iter().filter(|(r, _)| *r == rule).count();
+    tracing::debug!(rule = rule.id(), found, known, "known violations compared");
+    if found > known {
+        let what = format!(
+            "{found} found, {known} known in {}: fix what is new, the number only goes down",
+            config::FILE_NAME
+        );
+        violations.insert(0, (rule, what));
+        return false;
+    }
+    violations.retain(|(r, _)| *r != rule);
+    if found < known {
+        let fix = match found {
+            0 => "remove the line".to_owned(),
+            n => format!("lower the number to {n}"),
+        };
+        let what = format!(
+            "{found} found, {known} known in {}: {fix}, so the debt cannot come back",
+            config::FILE_NAME
+        );
+        violations.push((rule, what));
+    }
+    found == known
 }
 
 /// How many files were read, and each violation with where it is.

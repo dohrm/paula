@@ -52,6 +52,9 @@ from = "domain"
 to = "serde_json"
 reason = "legacy JSON column; tracked in #142"   # refused without a reason
 
+[module.known-violations]         # `paula rust check`: debt held when the rule was adopted
+unit-tests-in-their-own-file = 12
+
 [[module]]
 path = "apps/web"
 lang = "typescript"
@@ -101,6 +104,13 @@ module declared fails too: a green that checked nothing is a lie.
 `paula rust check` parses the source of every package of each `lang = "rust"` module,
 nothing to declare. Hidden directories, `target`, `node_modules` and nested packages
 that are not members are left out. A file that does not parse exits 2.
+
+An existing repository rarely starts clean. `[module.known-violations]` declares how many
+violations of a source rule a module already holds: `unit-tests-in-their-own-file`,
+`one-integration-test-crate`, `instrument-skips-all`, `no-catch-all-error`. The count is
+exact. One more fails and lists them all. One fewer fails too, with the number to write:
+left too high, it would let the debt come back. Two branches that each fix one from the
+same number merge without conflict and leave it one too high; the next run says so.
 
 `paula arch typescript` checks the imports of each `lang = "typescript"` module that
 declares `layout = "portal-flat"`. It runs the project's own dependency-cruiser, found in
