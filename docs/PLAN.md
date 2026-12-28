@@ -1,11 +1,22 @@
 # Rules engine — implementation plan
 
-**Status** — In progress. Phase 1 is done: the old harness passes all three tasks, three
-times each (guildhall, branch `bench/first-slice`). The ADR and PRD contracts of the previous plan are delivered
-([command reference](../README.md#commands)). Phase 2 is done: `paula check`,
-`paula explain` and `--json` on both. An export of the document schemas waits for a user.
-The checks of phase 3 are done: `paula arch typescript`, `paula rust check`, and every Node
-check in Guildhall's `just check` has its port. The scripts themselves remain to be removed.
+**Status** — Phases 1 to 3 are done. Phase 4 has its comparison; the decision on the next
+capabilities remains.
+
+- **Phase 1**: the old harness passes all three tasks, three times each.
+- **Phase 2**: `paula check`, `paula explain` and `--json` on both. An export of the
+  document schemas waits for a user.
+- **Phase 3**: `paula arch typescript` and `paula rust check` joined the ports. The five
+  Node scripts they replace are gone from claude-rules (#147) and from Guildhall (#10).
+- **Phase 4**: covered prose is gone, and process prose loads only where it serves
+  (claude-rules #145, #146). The reading requested for a Rust file fell by about 16 %.
+  With the new harness, each task ran once and passed. **No token gain shows**: input
+  varies by up to 70 % between runs of one task. The prose stays out because nothing got
+  worse, not because runs got cheaper. On the first task, paula made the agent move SQL out
+  of the HTTP handlers, which none of the three old runs did.
+
+Results and protocol: guildhall, branch `bench/first-slice`. The document contracts of the
+previous plan are delivered ([command reference](../README.md#commands)).
 
 **Goal** — A coding agent stops reading the rules a command can verify. It meets a rule
 when paula fails, with the why and the fix. Guildhall, a real product built by an
