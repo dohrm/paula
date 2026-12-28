@@ -1,6 +1,6 @@
 # ADR-0005: One repository for the validator and the agent rules
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-28
 
 ## Context
