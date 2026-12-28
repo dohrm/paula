@@ -5,6 +5,10 @@ fixed, or argued with, without reading the code. paula's messages name the rule,
 `paula explain <rule>` prints its section from the binary; the rule is the section's
 heading, lowercase and hyphenated.
 
+A repository that adopts the Rust source rules with violations already in place declares
+their number under `[module.known-violations]`. One more fails; one fewer fails too, until
+the number is lowered. Never raise it: fix what is new.
+
 ## ADR lifecycle
 
 `paula adr check` fails when a record has no known status, when a new record is
@@ -32,7 +36,8 @@ message lists. Never commit an acceptance on the human's behalf to turn the chec
 
 A reader should find the decision and its cost in predictable places.
 `paula adr check --format` requires a unique four-digit filename prefix,
-a lowercase hyphenated slug and a matching `# ADR-NNNN: <title>`. Put
+a lowercase hyphenated slug and a matching `# ADR-NNNN: <title>`
+(`# ADR-NNNN — <title>` passes too). Put
 `- **Status**: Proposed` and `- **Date**: YYYY-MM-DD` after the title.
 Existing status qualifiers remain valid. Supply nonempty H2 sections in
 the order shown by `paula adr schema`. Add Implemented last, if relevant.

@@ -67,15 +67,16 @@ impl Validation {
             self.errors
                 .push(format!("{path}: duplicate ADR number {id}."));
         }
-        let prefix = format!("# ADR-{}: ", id.unwrap_or("NNNN"));
+        let heading = format!("# ADR-{}", id.unwrap_or("NNNN"));
         if lines
             .first()
-            .and_then(|l| l.text.strip_prefix(&prefix))
+            .and_then(|l| l.text.strip_prefix(&heading))
+            .and_then(|t| t.strip_prefix(": ").or_else(|| t.strip_prefix(" — ")))
             .is_none_or(|t| t.trim().is_empty())
             || lines.iter().skip(1).any(|l| l.text.starts_with("# "))
         {
             self.errors
-                .push(format!("{path}:1: expected one '{prefix}<title>'."));
+                .push(format!("{path}:1: expected one '{heading}: <title>'."));
         }
         metadata(&lines, &path, &mut self.errors);
         document::sections(

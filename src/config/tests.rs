@@ -215,3 +215,22 @@ fn docs_budget_zero_negative_float_or_word_is_refused() {
         );
     }
 }
+
+#[test]
+fn known_violations_refuse_zero_other_rules_and_typescript() {
+    let module = |lang: &str, known: &str| {
+        parse_str(&format!(
+            "version = 1\n[[module]]\npath = \".\"\nlang = \"{lang}\"\n\
+             [module.known-violations]\n{known}\n"
+        ))
+    };
+    assert!(module("rust", "instrument-skips-all = 3").is_ok());
+    for (lang, known, expected) in [
+        ("rust", "instrument-skips-all = 0", "nonzero"),
+        ("rust", "hexagonal-boundaries = 3", "unknown field"),
+        ("typescript", "instrument-skips-all = 3", "does not apply"),
+    ] {
+        let err = module(lang, known).unwrap_err().to_string();
+        assert!(err.contains(expected), "{lang} {known}: {err}");
+    }
+}

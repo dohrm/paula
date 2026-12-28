@@ -251,3 +251,27 @@ fn fenced_metadata_cannot_mask_an_uncommitted_status_change() {
     );
     validate(&r, 1, "without a commit");
 }
+
+#[test]
+fn a_title_takes_a_colon_or_a_long_dash() {
+    let r = Fixture::new();
+    r.write(FILE, VALID);
+    r.commit_base();
+    for (separator, code) in [(": ", 0), (" — ", 0), (" - ", 1), (" ", 1), (" —", 1)] {
+        let from = "# ADR-0001: ";
+        assert!(VALID.starts_with(from));
+        r.write(
+            FILE,
+            &VALID.replace(from, &format!("# ADR-0001{separator}")),
+        );
+        validate(
+            &r,
+            code,
+            if code == 0 {
+                "in order"
+            } else {
+                "expected one"
+            },
+        );
+    }
+}
